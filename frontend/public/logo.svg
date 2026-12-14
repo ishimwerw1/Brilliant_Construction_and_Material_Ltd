@@ -1,21 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="logoTitle logoDesc">
+  <title id="logoTitle">Inventory Management System</title>
+  <desc id="logoDesc">A stacked package box with a check mark, representing inventory and stock control.</desc>
   <defs>
     <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#0d3b66"/>
       <stop offset="100%" stop-color="#1d6fa5"/>
     </linearGradient>
-    <linearGradient id="dropGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#4fc3f7"/>
-      <stop offset="100%" stop-color="#0288d1"/>
+    <linearGradient id="topGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e8f2fb"/>
+    </linearGradient>
+    <linearGradient id="leftGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#bfe0f7"/>
+      <stop offset="100%" stop-color="#8ec9ec"/>
+    </linearGradient>
+    <linearGradient id="rightGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#6fb5e0"/>
+      <stop offset="100%" stop-color="#3f8fc4"/>
+    </linearGradient>
+    <linearGradient id="badgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f9a825"/>
+      <stop offset="100%" stop-color="#f57c00"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="96" fill="url(#bgGrad)"/>
-  <g transform="translate(256,236)">
-    <path d="M0,-150 C55,-70 95,-25 95,30 C95,90 50,130 0,130 C-50,130 -95,90 -95,30 C-95,-25 -55,-70 0,-150 Z" fill="url(#dropGrad)"/>
-    <path d="M0,-105 C38,-52 62,-20 62,25 C62,68 34,98 0,98 C-34,98 -62,68 -62,25 C-62,-20 -38,-52 0,-105 Z" fill="#ffffff" opacity="0.92"/>
-    <path d="M0,-58 C22,-32 36,-12 36,18 C36,45 19,64 0,64 C-19,64 -36,45 -36,18 C-36,-12 -22,-32 0,-58 Z" fill="url(#dropGrad)" opacity="0.85"/>
+
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)"/>
+
+  <!-- Isometric package box -->
+  <g stroke="#0d3b66" stroke-width="10" stroke-linejoin="round">
+    <polygon points="256,112 380,176 256,240 132,176" fill="url(#topGrad)"/>
+    <polygon points="132,176 256,240 256,400 132,336" fill="url(#leftGrad)"/>
+    <polygon points="380,176 256,240 256,400 380,336" fill="url(#rightGrad)"/>
   </g>
-  <g stroke="#f9a825" stroke-width="26" stroke-linecap="round" opacity="0.95">
-    <line x1="120" y1="430" x2="392" y2="430"/>
+
+  <!-- Packing tape on the top face -->
+  <path d="M194,144 L256,176 L318,144" fill="none" stroke="#0d3b66" stroke-width="12" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- Barcode lines on the front face -->
+  <g stroke="#0d3b66" stroke-width="10" stroke-linecap="round" opacity="0.75">
+    <line x1="290" y1="286" x2="290" y2="344"/>
+    <line x1="312" y1="276" x2="312" y2="334"/>
+    <line x1="334" y1="286" x2="334" y2="344"/>
   </g>
+
+  <!-- Check badge -->
+  <circle cx="366" cy="366" r="66" fill="url(#badgeGrad)" stroke="#ffffff" stroke-width="12"/>
+  <path d="M336,366 L358,388 L398,344" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

@@ -1,9 +1,15 @@
 import { useState } from 'react'
-import { Modal, Alert, Table, Spinner, Row, Col, Card, Button } from 'react-bootstrap'
+import { Modal, Alert, Table, Spinner, Row, Col, Card, Button, Form } from 'react-bootstrap'
 import api, { getError } from '../../api/client'
 import StatusBadge from '../common/StatusBadge'
 import MoreMenu from '../common/MoreMenu'
 import { formatMoney } from '../../context/LanguageContext'
+import { formatDateTime, todayString } from '../../utils/loanUtils'
+
+const newKey = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  return `pay-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
 
 export default function LoanItemActions({ loan, item, itemIndex, canRepay, canRemove, onPay, onEdit, onRemove, onRecorded }) {
   const [showDetails, setShowDetails] = useState(false)
@@ -16,9 +22,11 @@ export default function LoanItemActions({ loan, item, itemIndex, canRepay, canRe
   const [markError, setMarkError] = useState('')
   const [payLoading, setPayLoading] = useState(false)
   const [payAmount, setPayAmount] = useState(0)
+  const [payDate, setPayDate] = useState(todayString())
+  const [idempotencyKey, setIdempotencyKey] = useState(newKey)
 
   const itemTotal = Number(item.totalAmount) || (Number(item.quantity) * Number(item.unitPrice)) || 0
-  const itemStatus = item.status || 'ACTIVE'
+  const itemStatus = item.status || 'UNPAID'
   const notPayable = itemStatus === 'PAID' || itemStatus === 'REMOVED'
 
   const openDetails = async () => {
@@ -44,6 +52,8 @@ export default function LoanItemActions({ loan, item, itemIndex, canRepay, canRe
       const { data } = await api.post(`/loans/${String(loan._id)}/items/${itemIndex}/pay`, {
         amount: payAmount,
         method: 'CASH',
+        paymentDate: payDate || undefined,
+        idempotencyKey,
         notes: 'Marked as fully paid (single product)'
       })
       setShowMark(false)
@@ -62,6 +72,8 @@ export default function LoanItemActions({ loan, item, itemIndex, canRepay, canRe
     setShowMark(true)
     setPayLoading(true)
     setPayAmount(0)
+    setPayDate(todayString())
+    setIdempotencyKey(newKey())
     try {
       const { data } = await api.get(`/loans/${String(loan._id)}/items/${itemIndex}`)
       setPayAmount(Math.max(0, Number(data.data.item.outstandingBalance) || 0))
@@ -117,7 +129,7 @@ export default function LoanItemActions({ loan, item, itemIndex, canRepay, canRe
                   <thead>
                     <tr>
                       <th>Receipt #</th>
-                      <th>Date</th>
+                      <th>Payment Date</th>
                       <th className="text-end">Amount</th>
                       <th>Method</th>
                       <th>Ref</th>
@@ -131,7 +143,7 @@ export default function LoanItemActions({ loan, item, itemIndex, canRepay, canRe
                     {(details.payments || []).map((p) => (
                       <tr key={p._id}>
                         <td className="small fw-semibold">{p.paymentNumber}</td>
-                        <td className="small">{new Date(p.createdAt).toLocaleString()}</td>
+                        <td className="small" title={`Recorded ${formatDateTime(p.createdAt)}`}>{formatDateTime(p.paymentDate || p.createdAt)}</td>
                         <td className="text-end small fw-semibold text-success">{formatMoney(p.amount)}</td>
                         <td className="small"><StatusBadge value={p.method} /></td>
                         <td className="small">{p.reference || '-'}</td>
@@ -152,6 +164,12 @@ export default function LoanItemActions({ loan, item, itemIndex, canRepay, canRe
         </Modal.Header>
         <Modal.Body>
           {markError && <Alert variant="danger" dismissible onClose={() => setMarkError('')} className="py-2 small">{markError}</Alert>}
+          {!payLoading && payAmount > 0 && (
+            <Form.Group className="mb-2">
+              <Form.Label className="small fw-semibold">Payment Date</Form.Label>
+              <Form.Control type="date" max={todayString()} value={payDate} onChange={(e) => setPayDate(e.target.value)} />
+            </Form.Group>
+          )}
           {payLoading ? (
             <div className="text-center py-4 text-muted">
               <Spinner size="sm" className="me-2" />Checking this product's outstanding balance...

@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Card, Row, Col, Form, Button, InputGroup, ListGroup, Badge, Alert, Modal, OverlayTrigger, Tooltip } from 'react-bootstrap'
+import { Card, Row, Col, Form, Button, InputGroup, Badge, Alert, Modal, OverlayTrigger, Tooltip } from 'react-bootstrap'
 import { useNavigate } from 'react-router-dom'
 import api, { getError } from '../../api/client'
 import { formatMoney } from '../../context/LanguageContext'
+import { useAuth } from '../../context/AuthContext'
 import QuickAddProduct from '../../components/products/QuickAddProduct'
+import ProductSearchSelect from '../../components/common/ProductSearchSelect'
+import CustomerSearchSelect from '../../components/common/CustomerSearchSelect'
 
 const PAYMENT_METHODS = [
   ['CASH', 'bi-cash-stack', 'Cash', 'Cash on the spot'],
@@ -15,11 +18,8 @@ const PAYMENT_METHODS = [
 
 export default function NewSale() {
   const navigate = useNavigate()
+  const { hasPermission, user } = useAuth()
   const [products, setProducts] = useState([])
-  const [productSearch, setProductSearch] = useState('')
-  const [customerQuery, setCustomerQuery] = useState('')
-  const [customerResults, setCustomerResults] = useState([])
-  const [showCustomerResults, setShowCustomerResults] = useState(false)
   const [customer, setCustomer] = useState(null)
   const [newCustomer, setNewCustomer] = useState({ name: '', phone: '' })
   const [cart, setCart] = useState([])
@@ -36,7 +36,12 @@ export default function NewSale() {
   const [saving, setSaving] = useState(false)
   const [completedSale, setCompletedSale] = useState(null)
   const [showQuickAdd, setShowQuickAdd] = useState(false)
-  const searchTimer = useRef(null)
+  const [selectedProduct, setSelectedProduct] = useState(null)
+  const [itemPrice, setItemPrice] = useState('')
+  const [itemQuantity, setItemQuantity] = useState(1)
+  const [itemDiscount, setItemDiscount] = useState(0)
+  const [showClearConfirm, setShowClearConfirm] = useState(false)
+  const productSearchRef = useRef(null)
 
   useEffect(() => {
     api.get('/products', { params: { limit: 200, status: 'ACTIVE' } })
@@ -45,28 +50,16 @@ export default function NewSale() {
   }, [])
 
   useEffect(() => {
-    if (!customerQuery.trim() || customerQuery.length < 2) {
-      setCustomerResults([])
-      return
+    if (!cart.length) return
+    const handleBeforeUnload = (event) => {
+      event.preventDefault()
+      event.returnValue = ''
     }
-    clearTimeout(searchTimer.current)
-    searchTimer.current = setTimeout(async () => {
-      try {
-        const { data } = await api.get('/customers', { params: { search: customerQuery.trim(), limit: 8 } })
-        setCustomerResults(data.data.customers)
-        setShowCustomerResults(true)
-      } catch { /* silent */ }
-    }, 300)
-    return () => clearTimeout(searchTimer.current)
-  }, [customerQuery])
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [cart.length])
 
-  const filteredProducts = useMemo(() => {
-    const q = productSearch.trim().toLowerCase()
-    if (!q) return products.slice(0, 12)
-    return products.filter((p) =>
-      p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || (p.barcode || '').includes(q)
-    ).slice(0, 12)
-  }, [products, productSearch])
+  const quickProducts = useMemo(() => products.slice(0, 12), [products])
 
   const isCreditType = paymentMethod === 'CREDIT' || paymentMethod === 'LOAN'
 
@@ -113,27 +106,80 @@ export default function NewSale() {
     setItemPaid(next)
   }
 
-  const addToCart = (p) => {
+  const selectProduct = (p) => {
+    if (p.quantity <= 0) {
+      setError(`"${p.name}" is out of stock.`)
+      return
+    }
+    setSelectedProduct(p)
+    setItemPrice(Number(p.sellingPrice) || 0)
+    setItemQuantity(1)
+    setItemDiscount(0)
     setError('')
+  }
+
+  const addToSale = () => {
+    if (!selectedProduct) {
+      setError('Select a product before adding it to the sale.')
+      return
+    }
+    const quantity = Number(itemQuantity)
+    const unitPrice = Number(itemPrice)
+    const discountAmount = Number(itemDiscount || 0)
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      setError('Quantity must be a whole number greater than zero.')
+      return
+    }
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+      setError('Selling price must be zero or more.')
+      return
+    }
+    if (!Number.isFinite(discountAmount) || discountAmount < 0) {
+      setError('Discount cannot be negative.')
+      return
+    }
+    const combinedQuantity = cart
+      .filter((i) => i.product === selectedProduct._id)
+      .reduce((sum, i) => sum + i.quantity, 0) + quantity
+    if (combinedQuantity > selectedProduct.quantity) {
+      setError(`Insufficient stock for "${selectedProduct.name}". Available: ${selectedProduct.quantity}; cart plus this item: ${combinedQuantity}.`)
+      return
+    }
+    if (discountAmount > quantity * unitPrice) {
+      setError('Line discount cannot exceed the line subtotal.')
+      return
+    }
+
     setCart((prev) => {
-      const existing = prev.find((i) => i.product === p._id)
-      if (existing) {
-        if (existing.quantity + 1 > p.quantity) {
-          setError(`Insufficient stock for "${p.name}". Available: ${p.quantity}`)
-          return prev
-        }
-        return prev.map((i) => i.product === p._id ? { ...i, quantity: i.quantity + 1 } : i)
+      const matching = prev.find((i) =>
+        i.product === selectedProduct._id &&
+        Number(i.unitPrice) === unitPrice &&
+        Number(i.discount) === discountAmount
+      )
+      if (matching) {
+        return prev.map((i) => i === matching ? { ...i, quantity: i.quantity + quantity } : i)
       }
       return [...prev, {
-        product: p._id, productName: p.name, sku: p.sku, unit: p.unit,
-        quantity: 1,
-        unitPrice: p.sellingPrice,
-        costPrice: Number(p.buyingPrice) || 0,
-        discount: 0,
-        available: p.quantity
+        product: selectedProduct._id,
+        productName: selectedProduct.name,
+        sku: selectedProduct.sku,
+        unit: selectedProduct.unit,
+        quantity,
+        unitPrice,
+        costPrice: Number(selectedProduct.buyingPrice) || 0,
+        discount: discountAmount,
+        available: selectedProduct.quantity
       }]
     })
+    setSelectedProduct(null)
+    setItemPrice('')
+    setItemQuantity(1)
+    setItemDiscount(0)
+    setError('')
+    setTimeout(() => productSearchRef.current?.focus(), 0)
   }
+
+  const addToCart = selectProduct
 
   const updateQty = (productId, qty) => {
     setCart((prev) => prev.map((i) => {
@@ -146,11 +192,13 @@ export default function NewSale() {
   }
 
   const updateUnitPrice = (productId, value) => {
+    if (!hasPermission('sales.update') && user?.role?.name !== 'Super Admin') return
     const v = Math.max(0, Number(value) || 0)
     setCart((prev) => prev.map((i) => i.product === productId ? { ...i, unitPrice: v } : i))
   }
 
   const updateCostPrice = (productId, value) => {
+    if (!hasPermission('sales.update') && user?.role?.name !== 'Super Admin') return
     const v = Math.max(0, Number(value) || 0)
     setCart((prev) => prev.map((i) => i.product === productId ? { ...i, costPrice: v } : i))
   }
@@ -163,7 +211,6 @@ export default function NewSale() {
 
   const handleQuickCreated = (p) => {
     setProducts((prev) => [p, ...prev])
-    setProductSearch('')
     setShowQuickAdd(false)
     if (Number(p.quantity) > 0) addToCart(p)
   }
@@ -204,7 +251,8 @@ export default function NewSale() {
     setCompletedSale(null)
     setCart([]); setDiscount(0); setPaymentMethod('CASH'); setAmountPaidInput(''); setPayFull(true)
     setPaymentReference(''); setDueDate(''); setNotes(''); setCustomer(null)
-    setNewCustomer({ name: '', phone: '' }); setCustomerQuery(''); setError(''); setItemPaid({})
+    setNewCustomer({ name: '', phone: '' }); setError(''); setItemPaid({})
+    setSelectedProduct(null); setItemPrice(''); setItemQuantity(1); setItemDiscount(0)
   }
 
   /* ---------- Success screen ---------- */
@@ -240,43 +288,12 @@ export default function NewSale() {
         <Col lg={7}>
           <Card body className="mb-3">
             <Form.Label className="small fw-semibold">1. Customer</Form.Label>
-            {customer ? (
-              <div className="d-flex justify-content-between align-items-center border rounded p-2 bg-light">
-                <div>
-                  <strong className="small">{customer.name}</strong>
-                  <span className="text-muted ms-2 small">{customer.phone}</span>
-                  {customer.outstandingBalance > 0 && (
-                    <Badge bg="" className="badge-soft-danger ms-2">owes {formatMoney(customer.outstandingBalance)}</Badge>
-                  )}
-                </div>
-                <Button size="sm" variant="link" onClick={() => { setCustomer(null); setCustomerQuery('') }}>change</Button>
-              </div>
-            ) : (
-              <div className="position-relative">
-                <InputGroup>
-                  <InputGroup.Text><i className="bi bi-person-search" /></InputGroup.Text>
-                  <Form.Control
-                    placeholder="Search customer by name or phone... or type a new customer below"
-                    value={customerQuery}
-                    onChange={(e) => setCustomerQuery(e.target.value)}
-                    onFocus={() => setShowCustomerResults(true)}
-                    onBlur={() => setTimeout(() => setShowCustomerResults(false), 200)}
-                  />
-                </InputGroup>
-                {showCustomerResults && customerResults.length > 0 && (
-                  <ListGroup className="position-absolute w-100 shadow-sm" style={{ zIndex: 10 }}>
-                    {customerResults.map((c) => (
-                      <ListGroup.Item action key={c._id} onClick={() => { setCustomer(c); setCustomerQuery(c.name); setShowCustomerResults(false) }}>
-                        <div className="d-flex justify-content-between small">
-                          <span><i className="bi bi-person me-1" />{c.name}</span>
-                          <span className="text-muted">{c.phone}</span>
-                        </div>
-                      </ListGroup.Item>
-                    ))}
-                  </ListGroup>
-                )}
-              </div>
-            )}
+            <CustomerSearchSelect
+              value={customer}
+              onSelect={setCustomer}
+              onClear={() => setCustomer(null)}
+              placeholder="Search customer by name or phone... or type a new customer below"
+            />
 
             {!customer && (
               <Row className="g-2 mt-2">
@@ -293,17 +310,68 @@ export default function NewSale() {
           <Card body>
             <Form.Label className="small fw-semibold">2. Products</Form.Label>
             <div className="d-flex gap-2 mb-3">
-              <InputGroup>
-                <InputGroup.Text><i className="bi bi-search" /></InputGroup.Text>
-                <Form.Control placeholder="Search by name, SKU or scan barcode..." value={productSearch} onChange={(e) => setProductSearch(e.target.value)} autoFocus />
-              </InputGroup>
+              <div className="flex-grow-1">
+                <ProductSearchSelect
+                  inputRef={productSearchRef}
+                  autoFocus
+                  placeholder="Search by name, SKU or scan barcode..."
+                  onSelect={selectProduct}
+                  priceField="sellingPrice"
+                  priceLabel="Selling"
+                />
+              </div>
               <Button variant="outline-primary" className="text-nowrap flex-shrink-0" onClick={() => setShowQuickAdd(true)} title="Create a new product on the spot">
                 <i className="bi bi-plus-lg me-1" />Add Product
               </Button>
             </div>
 
+            <div className="d-flex justify-content-between align-items-center mb-2">
+              <span className="small text-muted">Quick picks</span>
+              <span className="small text-muted">Tap a product to add it instantly</span>
+            </div>
+
+            {selectedProduct && (
+              <Card className="border-primary mb-3" style={{ background: '#f8fbff' }}>
+                <Card.Body className="p-3">
+                  <div className="d-flex justify-content-between align-items-start mb-3">
+                    <div>
+                      <div className="fw-bold" style={{ color: '#0d3b66' }}>{selectedProduct.name}</div>
+                      <div className="small text-muted">{selectedProduct.sku} · {selectedProduct.quantity} available</div>
+                    </div>
+                    <Button size="sm" variant="link" className="text-secondary p-0" onClick={() => setSelectedProduct(null)}><i className="bi bi-x-lg" /></Button>
+                  </div>
+                  <Row className="g-2 align-items-end">
+                    <Col sm={4}>
+                      <Form.Label className="small fw-semibold">Selling Price</Form.Label>
+                      <InputGroup size="sm">
+                        <InputGroup.Text>RWF</InputGroup.Text>
+                        <Form.Control type="number" min="0" step="0.01" value={itemPrice} disabled={!hasPermission('sales.update') && user?.role?.name !== 'Super Admin'} onChange={(e) => setItemPrice(e.target.value)} />
+                      </InputGroup>
+                    </Col>
+                    <Col sm={3}>
+                      <Form.Label className="small fw-semibold">Quantity</Form.Label>
+                      <Form.Control size="sm" type="number" min="1" max={selectedProduct.quantity} step="1" value={itemQuantity} onChange={(e) => setItemQuantity(e.target.value)} />
+                    </Col>
+                    <Col sm={3}>
+                      <Form.Label className="small fw-semibold">Discount</Form.Label>
+                      <InputGroup size="sm"><InputGroup.Text>RWF</InputGroup.Text><Form.Control type="number" min="0" step="0.01" value={itemDiscount} onChange={(e) => setItemDiscount(e.target.value)} /></InputGroup>
+                    </Col>
+                    <Col sm={2}>
+                      {(user?.role?.name === 'Super Admin' || hasPermission('products.read')) && (
+                        <div className="small text-muted mb-1">Cost: {formatMoney(selectedProduct.buyingPrice)}</div>
+                      )}
+                    </Col>
+                  </Row>
+                  <div className="d-flex justify-content-between align-items-center mt-3">
+                    <div className="small text-muted">Subtotal: <strong className="text-dark">{formatMoney(Math.max(0, Number(itemQuantity || 0) * Number(itemPrice || 0) - Number(itemDiscount || 0)))}</strong></div>
+                    <Button onClick={addToSale}><i className="bi bi-cart-plus me-1" />ADD TO SALE</Button>
+                  </div>
+                </Card.Body>
+              </Card>
+            )}
+
             <Row className="g-2" xs={2} md={3}>
-              {filteredProducts.map((p) => (
+              {quickProducts.map((p) => (
                 <Col key={p._id}>
                   <Card className={`pos-product-card ${p.quantity <= 0 ? 'opacity-50' : ''}`} onClick={() => p.quantity > 0 && addToCart(p)}>
                     <Card.Body className="p-2">
@@ -326,7 +394,7 @@ export default function NewSale() {
                   </Card>
                 </Col>
               ))}
-              {filteredProducts.length === 0 && <Col className="text-center text-muted py-4">No products match your search.</Col>}
+              {quickProducts.length === 0 && <Col className="text-center text-muted py-4">No products available yet.</Col>}
             </Row>
           </Card>
         </Col>
@@ -336,7 +404,7 @@ export default function NewSale() {
           <Card className="sticky-top" style={{ top: 76 }}>
             <Card.Header className="bg-white d-flex justify-content-between align-items-center">
               <span className="fw-semibold"><i className="bi bi-cart3 me-2" />Cart ({cart.length})</span>
-              {cart.length > 0 && <Button variant="link" size="sm" className="p-0 text-danger text-decoration-none" onClick={() => { setCart([]); setItemPaid({}) }}>clear</Button>}
+              {cart.length > 0 && <Button variant="link" size="sm" className="p-0 text-danger text-decoration-none" onClick={() => setShowClearConfirm(true)}>clear</Button>}
             </Card.Header>
             <Card.Body style={{ maxHeight: 340, overflowY: 'auto' }}>
               {cart.length === 0 ? (
@@ -369,7 +437,7 @@ export default function NewSale() {
                         <Form.Label className="mb-0 d-block" style={{ fontSize: '0.68rem' }}>Selling price</Form.Label>
                         <InputGroup size="sm">
                           <InputGroup.Text style={{ fontSize: '0.72rem' }}>RWF</InputGroup.Text>
-                          <Form.Control size="sm" type="number" min="0" step="0.01" value={item.unitPrice} onChange={(e) => updateUnitPrice(item.product, e.target.value)} />
+                          <Form.Control size="sm" type="number" min="0" step="0.01" value={item.unitPrice} disabled={!hasPermission('sales.update') && user?.role?.name !== 'Super Admin'} onChange={(e) => updateUnitPrice(item.product, e.target.value)} />
                         </InputGroup>
                       </div>
                       <div className="flex-grow-1">
@@ -380,7 +448,7 @@ export default function NewSale() {
                         </OverlayTrigger>
                         <InputGroup size="sm">
                           <InputGroup.Text style={{ fontSize: '0.72rem' }}>RWF</InputGroup.Text>
-                          <Form.Control size="sm" type="number" min="0" step="0.01" value={item.costPrice} onChange={(e) => updateCostPrice(item.product, e.target.value)} />
+                          <Form.Control size="sm" type="number" min="0" step="0.01" value={item.costPrice} disabled={!hasPermission('sales.update') && user?.role?.name !== 'Super Admin'} onChange={(e) => updateCostPrice(item.product, e.target.value)} />
                         </InputGroup>
                       </div>
                     </div>
@@ -560,6 +628,14 @@ export default function NewSale() {
         onClose={() => !saving && setShowQuickAdd(false)}
         onCreated={handleQuickCreated}
       />
+      <Modal show={showClearConfirm} onHide={() => setShowClearConfirm(false)} centered>
+        <Modal.Header closeButton><Modal.Title className="fs-6 fw-bold">Clear current cart?</Modal.Title></Modal.Header>
+        <Modal.Body className="text-muted small">All unsaved products will be removed. This cannot be undone.</Modal.Body>
+        <Modal.Footer>
+          <Button variant="light" onClick={() => setShowClearConfirm(false)}>Keep Cart</Button>
+          <Button variant="danger" onClick={() => { setCart([]); setItemPaid({}); setShowClearConfirm(false); setTimeout(() => productSearchRef.current?.focus(), 0) }}>Clear Cart</Button>
+        </Modal.Footer>
+      </Modal>
     </div>
   )
 }

@@ -33,7 +33,7 @@ export default function Dashboard() {
   if (error) return <Card body className="text-danger m-2 m-md-3">{error}</Card>
   if (!data) {
     return (
-      <div className="p-2 p-md-3">
+      <div>
         <div className="loading-shimmer mb-3 mb-md-4" style={{ height: 90, borderRadius: 14 }} />
         <Row className="g-2 g-md-3 mb-3 mb-md-4">
           {[...Array(4)].map((_, i) => (
@@ -85,7 +85,7 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="p-2 p-sm-3 p-md-4">
+    <div>
       {/* Hero banner */}
       <div className="hero-banner mb-3 mb-md-4 p-3 p-md-4 rounded-3">
         <div className="d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-3">

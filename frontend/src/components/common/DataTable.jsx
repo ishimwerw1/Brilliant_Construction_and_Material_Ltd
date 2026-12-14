@@ -1,26 +1,81 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Table, Pagination, Form, InputGroup, Button } from 'react-bootstrap'
 import { useLanguage } from '../../context/LanguageContext'
+import useDebouncedValue from '../../hooks/useDebouncedValue'
 
-export default function DataTable({ columns, data, loading, page, pages, total, onPageChange, search, onSearchChange, searchPlaceholder, toolbar, emptyText }) {
+export default function DataTable({
+  columns,
+  data,
+  loading,
+  page,
+  pages,
+  total,
+  onPageChange,
+  search,
+  onSearchChange,
+  searchPlaceholder,
+  searchDebounceMs = 280,
+  toolbar,
+  emptyText
+}) {
   const { t } = useLanguage()
-  const [localSearch, setLocalSearch] = useState('')
+  const controlled = search !== undefined
+  const [input, setInput] = useState(search ?? '')
+  const debounced = useDebouncedValue(input, searchDebounceMs)
+  const lastSent = useRef(search ?? '')
+  const lastExternal = useRef(search ?? '')
+
+  // Keep the field in sync when a page resets or applies a search externally.
+  useEffect(() => {
+    if (!controlled) return
+    const next = search ?? ''
+    if (next === lastExternal.current) return
+    lastExternal.current = next
+    lastSent.current = next
+    setInput(next)
+  }, [search, controlled])
+
+  // Emit only after the user pauses typing.
+  useEffect(() => {
+    if (debounced === lastSent.current) return
+    lastSent.current = debounced
+    lastExternal.current = debounced
+    onSearchChange?.(debounced)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debounced])
+
+  const applyInput = (value) => setInput(value)
 
   return (
     <div>
       {(onSearchChange || toolbar) && (
         <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
           {onSearchChange ? (
-            <InputGroup style={{ maxWidth: 340 }}>
+            <InputGroup style={{ maxWidth: 360 }}>
               <InputGroup.Text><i className="bi bi-search" /></InputGroup.Text>
               <Form.Control
+                type="search"
                 placeholder={searchPlaceholder || t('searchPlaceholder')}
-                value={search ?? localSearch}
-                onChange={(e) => {
-                  setLocalSearch(e.target.value)
-                  onSearchChange?.(e.target.value)
-                }}
+                value={input}
+                aria-label={searchPlaceholder || t('searchPlaceholder')}
+                onChange={(event) => applyInput(event.target.value)}
               />
+              {input && (
+                <button
+                  type="button"
+                  className="async-search-clear-input"
+                  title={t('clear') || 'Clear'}
+                  aria-label={t('clear') || 'Clear'}
+                  onClick={() => {
+                    setInput('')
+                    lastSent.current = ''
+                    lastExternal.current = ''
+                    onSearchChange('')
+                  }}
+                >
+                  <i className="bi bi-x-lg" />
+                </button>
+              )}
             </InputGroup>
           ) : <span />}
           <div className="d-flex gap-2 flex-wrap">{toolbar}</div>
@@ -66,7 +121,7 @@ export default function DataTable({ columns, data, loading, page, pages, total, 
       {pages > 1 && (
         <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
           <small className="text-muted">
-            {t('page')} {page} {t('of')} {pages} · {total?.toLocaleString()} {t('records')}
+            {t('page')} {page} {t('of')} {pages} &middot; {total?.toLocaleString()} {t('records')}
           </small>
           <Pagination size="sm" className="mb-0">
             <Pagination.First disabled={page <= 1} onClick={() => onPageChange(1)} />

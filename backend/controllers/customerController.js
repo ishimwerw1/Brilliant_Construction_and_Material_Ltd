@@ -7,13 +7,48 @@ const Loan = require('../models/Loan');
 const ApiError = require('../utils/ApiError');
 const { logAction, ACTIONS } = require('../services/auditService');
 const { wrapAsync } = require('../middleware/errorHandler');
+const { buildSearchRegex, relevanceScore } = require('../utils/search');
+
+/**
+ * Lightweight live-search endpoint for autocomplete fields.
+ */
+exports.search = wrapAsync(async (req, res) => {
+  const query = String(req.query.q ?? req.query.search ?? '').trim();
+  const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
+  if (!query) return res.json({ success: true, data: { customers: [] } });
+
+  const s = buildSearchRegex(query);
+  const filter = {
+    status: req.query.status || 'ACTIVE',
+    $or: [{ name: s }, { phone: s }, { email: s }]
+  };
+
+  const customers = await Customer.find(filter)
+    .select('name phone email address outstandingBalance status')
+    .sort({ name: 1 })
+    .limit(limit * 3);
+
+  const ranked = customers
+    .map((customer) => ({
+      customer,
+      score: relevanceScore(query, [
+        { value: customer.phone, weight: 1.3 },
+        { value: customer.name, weight: 1 }
+      ])
+    }))
+    .sort((a, b) => b.score - a.score || a.customer.name.localeCompare(b.customer.name))
+    .slice(0, limit)
+    .map((row) => row.customer);
+
+  res.json({ success: true, data: { customers: ranked } });
+});
 
 exports.list = wrapAsync(async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Number(req.query.limit) || 20);
   const filter = {};
   if (req.query.search?.trim()) {
-    const s = new RegExp(req.query.search.trim(), 'i');
+    const s = buildSearchRegex(req.query.search);
     filter.$or = [{ name: s }, { phone: s }, { email: s }];
   }
   if (req.query.status) filter.status = req.query.status;

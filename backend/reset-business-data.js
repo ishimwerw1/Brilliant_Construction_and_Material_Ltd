@@ -3,19 +3,35 @@
  *
  * Deletes: all users except the main admin, products, suppliers, customers,
  *          sales, payments, loans, orders, stock transactions, notifications,
- *          audit logs, and number sequences (counters).
+ *          audit logs, purchases, expenses, supplier payments and on-demand
+ *          sales, plus number sequences (counters).
  * Keeps:   roles, company settings, main admin account, categories.
  *
- * Run:  node --env-file=.env reset-business-data.js
+ * SAFETY: this script creates a full backup before deleting anything and
+ * refuses to run unless CONFIRM_RESET=YES is set.
+ *
+ * Run:  set CONFIRM_RESET=YES && node reset-business-data.js
  */
+require('./config/env');
 const mongoose = require('mongoose');
+const { connectDB } = require('./config/db');
+const { stopLocalMongo } = require('./config/localMongo');
+const backupService = require('./services/backupService');
 
 const KEEP_ADMIN_USERNAME = 'admin';
 
 (async () => {
-  await mongoose.connect(process.env.MONGODB_URI);
+  if (process.env.CONFIRM_RESET !== 'YES') {
+    console.error('Refusing to delete business data.');
+    console.error('Run with CONFIRM_RESET=YES to confirm (a full backup is created automatically).');
+    process.exit(1);
+  }
+
+  await connectDB();
   const db = mongoose.connection.db;
-  console.log('Connected. Cleaning...\n');
+  console.log('Connected. Creating a safety backup...\n');
+  const backup = await backupService.createBackup({ createdBy: 'reset-business-data', reason: 'pre-reset' });
+  console.log(`Safety backup: ${backup.fileName}\n`);
 
   const results = {};
 
@@ -25,6 +41,7 @@ const KEEP_ADMIN_USERNAME = 'admin';
   if (!admins.length) {
     console.error(`ABORT: no user found with username "${KEEP_ADMIN_USERNAME}". Nothing deleted.`);
     await mongoose.disconnect();
+    await stopLocalMongo();
     process.exit(1);
   }
   const res = await usersCol.deleteMany({ username: { $ne: KEEP_ADMIN_USERNAME } });
@@ -33,7 +50,8 @@ const KEEP_ADMIN_USERNAME = 'admin';
   // All business collections: full wipe
   for (const col of [
     'products', 'suppliers', 'customers', 'sales', 'payments', 'loans',
-    'orders', 'stocktransactions', 'notifications', 'auditlogs'
+    'orders', 'stocktransactions', 'notifications', 'auditlogs', 'purchases',
+    'expenses', 'supplierpayments', 'ondemands'
   ]) {
     const r = await db.collection(col).deleteMany({});
     if (r.deletedCount) results[col] = r.deletedCount;
@@ -52,9 +70,11 @@ const KEEP_ADMIN_USERNAME = 'admin';
     console.log(`  - ${col}: ${await db.collection(col).countDocuments()}`);
   }
 
-  console.log('\nDone. The database now contains only system essentials — ready for real data.');
+  console.log('\nDone. The database now contains only system essentials.');
   await mongoose.disconnect();
-})().catch((e) => {
+  await stopLocalMongo();
+})().catch(async (e) => {
   console.error('FAILED:', e.message);
+  await stopLocalMongo().catch(() => {});
   process.exit(1);
 });

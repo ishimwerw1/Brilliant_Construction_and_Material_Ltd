@@ -3,6 +3,10 @@ const c = require('../controllers/loanController');
 const { protect, authorize } = require('../middleware/auth');
 
 router.use(protect);
+router.get('/summary', authorize('loans.read'), c.summary);
+router.get('/records', authorize('loans.read'), c.listRecords);
+router.get('/payments', authorize('loans.read', 'payments.read'), c.listPayments);
+router.get('/grouped', authorize('loans.read'), c.grouped);
 router.get('/', authorize('loans.read'), c.list);
 router.get('/customer/:customerId', authorize('loans.read'), c.getByCustomer);
 router.post('/customer/:customerId/pay', authorize('loans.update', 'payments.create'), c.payCustomer);

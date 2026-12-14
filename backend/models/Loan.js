@@ -16,15 +16,24 @@ const loanSchema = new mongoose.Schema(
       {
         product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
         productName: { type: String, required: true },
+        productSku: { type: String, trim: true },
+        // Index of the matching item on the original Sale document. Sale items use
+        // _id:false, so this is the stable link back to the originating sale line.
+        saleItemIndex: { type: Number },
         quantity: { type: Number, required: true },
         unitPrice: { type: Number, required: true },
         totalAmount: { type: Number, default: 0 },
         amountPaid: { type: Number, default: 0, min: 0 },
         outstandingBalance: { type: Number, default: 0, min: 0 },
+        // Original date the product was taken on credit. Kept per product so a
+        // customer's older debts never inherit the date of a newer loan.
+        borrowedAt: { type: Date, default: Date.now },
+        paidAt: { type: Date },
         status: {
+          // UNPAID is the current label; ACTIVE is kept for legacy records.
           type: String,
-          enum: ['ACTIVE', 'PARTIALLY_PAID', 'PAID', 'REMOVED'],
-          default: 'ACTIVE'
+          enum: ['UNPAID', 'ACTIVE', 'PARTIALLY_PAID', 'PAID', 'REMOVED'],
+          default: 'UNPAID'
         },
         removedAt: { type: Date },
         removeReason: { type: String },
@@ -36,6 +45,7 @@ const loanSchema = new mongoose.Schema(
     amountPaid: { type: Number, default: 0, min: 0 },
     outstandingBalance: { type: Number, default: 0, min: 0 },
     dueDate: { type: Date },
+    paidAt: { type: Date },
     status: {
       type: String,
       enum: ['ACTIVE', 'PARTIALLY_PAID', 'PAID', 'OVERDUE', 'CANCELLED'],

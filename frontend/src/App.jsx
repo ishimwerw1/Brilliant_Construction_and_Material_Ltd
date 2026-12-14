@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { LanguageProvider } from './context/LanguageContext'
+import { DataSyncProvider } from './context/DataSyncContext'
 
 import Login from './pages/Login'
 import Layout from './components/layout/Layout'
@@ -17,12 +18,17 @@ import LowStock from './pages/stock/LowStock'
 import NewSale from './pages/sales/NewSale'
 import Sales from './pages/sales/Sales'
 import SaleDetail from './pages/sales/SaleDetail'
-import Orders from './pages/orders/Orders'
+import OrdersList from './pages/orders/OrdersList'
+import NewOrder from './pages/orders/NewOrder'
+import OrderDetail from './pages/orders/OrderDetail'
+import OrderReports from './pages/orders/OrderReports'
 import OnDemandSale from './pages/onDemand/OnDemandSale'
 
 import Customers from './pages/customers/Customers'
 import CustomerDetail from './pages/customers/CustomerDetail'
-import Loans from './pages/loans/Loans'
+import LoansDashboard from './pages/loans/LoansDashboard'
+import LoansList from './pages/loans/LoansList'
+import LoanPayments from './pages/loans/LoanPayments'
 import LoanDetail from './pages/loans/LoanDetail'
 import CustomerLoanDetail from './pages/loans/CustomerLoanDetail'
 
@@ -43,6 +49,7 @@ import ReportsOnDemand from './pages/reports/OnDemandReport'
 import ReportsUserPerformance from './pages/reports/UserPerformanceReport'
 import ReportsProfitLoss from './pages/reports/ProfitLossReport'
 import ReportsPurchaseVsSales from './pages/reports/PurchaseVsSalesReport'
+import FinancialIntelligence from './pages/financial/FinancialIntelligence'
 
 import Users from './pages/admin/Users'
 import AuditLogs from './pages/admin/AuditLogs'
@@ -61,6 +68,7 @@ export default function App() {
   return (
     <LanguageProvider>
       <AuthProvider>
+        <DataSyncProvider>
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<Login />} />
@@ -79,12 +87,28 @@ export default function App() {
               <Route path="/sales/new" element={<Protected permission="sales.create"><NewSale /></Protected>} />
               <Route path="/sales" element={<Protected permission="sales.read"><Sales /></Protected>} />
               <Route path="/sales/:id" element={<Protected permission="sales.read"><SaleDetail /></Protected>} />
-              <Route path="/orders" element={<Protected permission="orders.read"><Orders /></Protected>} />
+
+              <Route path="/orders" element={<Protected permission="orders.read"><OrdersList variant="all" /></Protected>} />
+              <Route path="/orders/new" element={<Protected permission="orders.create"><NewOrder /></Protected>} />
+              <Route path="/orders/pending" element={<Protected permission="orders.read"><OrdersList variant="pending" /></Protected>} />
+              <Route path="/orders/processing" element={<Protected permission="orders.read"><OrdersList variant="processing" /></Protected>} />
+              <Route path="/orders/completed" element={<Protected permission="orders.read"><OrdersList variant="completed" /></Protected>} />
+              <Route path="/orders/cancelled" element={<Protected permission="orders.read"><OrdersList variant="cancelled" /></Protected>} />
+              <Route path="/orders/reports" element={<Protected permission="orders.read"><OrderReports /></Protected>} />
+              <Route path="/orders/:id" element={<Protected permission="orders.read"><OrderDetail /></Protected>} />
+
               <Route path="/on-demand" element={<Protected permission="onDemand.read"><OnDemandSale /></Protected>} />
 
               <Route path="/customers" element={<Protected permission="customers.read"><Customers /></Protected>} />
               <Route path="/customers/:id" element={<Protected permission="customers.read"><CustomerDetail /></Protected>} />
-              <Route path="/loans" element={<Protected permission="loans.read"><Loans /></Protected>} />
+
+              <Route path="/loans" element={<Protected permission="loans.read"><LoansDashboard /></Protected>} />
+              <Route path="/loans/all" element={<Protected permission="loans.read"><LoansList variant="all" /></Protected>} />
+              <Route path="/loans/paid" element={<Protected permission="loans.read"><LoansList variant="paid" /></Protected>} />
+              <Route path="/loans/unpaid" element={<Protected permission="loans.read"><LoansList variant="unpaid" /></Protected>} />
+              <Route path="/loans/partially-paid" element={<Protected permission="loans.read"><LoansList variant="partial" /></Protected>} />
+              <Route path="/loans/overdue" element={<Protected permission="loans.read"><LoansList variant="overdue" /></Protected>} />
+              <Route path="/loans/payments" element={<Protected permission="loans.read"><LoanPayments /></Protected>} />
               <Route path="/loans/customer/:customerId" element={<Protected permission="loans.read"><CustomerLoanDetail /></Protected>} />
               <Route path="/loans/:id" element={<Protected permission="loans.read"><LoanDetail /></Protected>} />
 
@@ -105,6 +129,7 @@ export default function App() {
               <Route path="/reports/user-performance" element={<Protected permission="reports.read"><ReportsUserPerformance /></Protected>} />
               <Route path="/reports/profit-loss" element={<Protected permission="reports.read"><ReportsProfitLoss /></Protected>} />
               <Route path="/reports/purchase-vs-sales" element={<Protected permission="reports.read"><ReportsPurchaseVsSales /></Protected>} />
+              <Route path="/financial" element={<Protected permission="financial.read"><FinancialIntelligence /></Protected>} />
 
               <Route path="/users" element={<Protected permission="users.read"><Users /></Protected>} />
               <Route path="/audit-logs" element={<Protected permission="auditLogs.read"><AuditLogs /></Protected>} />
@@ -115,6 +140,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </BrowserRouter>
+        </DataSyncProvider>
       </AuthProvider>
     </LanguageProvider>
   )

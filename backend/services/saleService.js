@@ -22,9 +22,36 @@ const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const itemTotal = (it) => Number(it.totalAmount) || (Number(it.unitPrice) * Number(it.quantity));
 
 const computeItemStatus = (total, paid) => {
-  if ((Number(paid) || 0) <= 0) return 'ACTIVE';
+  if ((Number(paid) || 0) <= 0) return 'UNPAID';
   if (Number(paid) >= (Number(total) || 0) - 0.001) return 'PAID';
   return 'PARTIALLY_PAID';
+};
+
+/** Legacy records used ACTIVE for an untouched item; present-day UI uses UNPAID. */
+const normalizeItemStatus = (status) => (status === 'ACTIVE' ? 'UNPAID' : status);
+
+/**
+ * Ensures every loan item carries the traceability metadata required by the
+ * customer-grouped debts UI. Only fills in missing values and never invents a
+ * payment allocation, so historical records stay untouched.
+ */
+const ensureItemMetadata = (loan) => {
+  let changed = false;
+  (loan.items || []).forEach((item, idx) => {
+    if (!item.borrowedAt) {
+      item.borrowedAt = item.createdAt || loan.createdAt || new Date();
+      changed = true;
+    }
+    if (item.saleItemIndex === undefined || item.saleItemIndex === null) {
+      item.saleItemIndex = idx;
+      changed = true;
+    }
+    if (item.status === 'ACTIVE') {
+      item.status = 'UNPAID';
+      changed = true;
+    }
+  });
+  return changed;
 };
 
 /**
@@ -38,9 +65,14 @@ const recomputeLoanFromItems = (loan) => {
   loan.amountPaid = round2(active.reduce((s, it) => s + (Number(it.amountPaid) || 0), 0));
   loan.outstandingBalance = round2(active.reduce((s, it) => s + (Number(it.outstandingBalance) || 0), 0));
   if (loan.status === 'CANCELLED') return;
-  if (loan.outstandingBalance <= 0.001) loan.status = 'PAID';
-  else if (loan.amountPaid > 0) loan.status = 'PARTIALLY_PAID';
-  else loan.status = 'ACTIVE';
+  if (loan.outstandingBalance <= 0.001) {
+    loan.status = 'PAID';
+    if (!loan.paidAt) loan.paidAt = new Date();
+  } else {
+    loan.paidAt = undefined;
+    if (loan.amountPaid > 0) loan.status = 'PARTIALLY_PAID';
+    else loan.status = 'ACTIVE';
+  }
 };
 
 const NORM_EPS = 0.001;
@@ -81,6 +113,7 @@ const normalizeLegacyItems = (loan) => {
     it.amountPaid = paid;
     it.outstandingBalance = round2(Math.max(0, t - paid));
     it.status = computeItemStatus(t, paid);
+    it.paidAt = it.status === 'PAID' ? (it.paidAt || new Date()) : undefined;
     it.updatedAt = new Date();
     remaining = round2(remaining - paid);
   });
@@ -106,6 +139,7 @@ const applyPaymentToLoanItems = (loan, amount) => {
     it.amountPaid = round2((Number(it.amountPaid) || 0) + thisAmount);
     it.outstandingBalance = round2(Math.max(0, due - thisAmount));
     it.status = computeItemStatus(itemTotal(it), it.amountPaid);
+    it.paidAt = it.status === 'PAID' ? new Date() : undefined;
     it.updatedAt = new Date();
     remaining = round2(remaining - thisAmount);
   }
@@ -188,6 +222,7 @@ const createSale = async ({ payload, user }) => {
 
       // Validate products & availability, build snapshots with actual transaction values.
       const saleItems = [];
+      const combinedQuantityByProduct = new Map();
       for (const item of items) {
         const product = await Product.findById(item.product).session(session);
         if (!product) throw new ApiError(404, `Product not found: ${item.product}`);
@@ -197,9 +232,9 @@ const createSale = async ({ payload, user }) => {
         const qty = Number(item.quantity);
         if (!qty || qty <= 0) throw new ApiError(400, `Invalid quantity for "${product.name}".`);
         const available = product.quantity;
-        if (qty > available && !settings.allowBackorders && !skipStockCheck && user.role.name !== 'Super Admin') {
-          throw new ApiError(400, `Not enough stock for "${product.name}". Available: ${available}.`);
-        }
+        const productKey = String(product._id);
+        const combinedQuantity = (combinedQuantityByProduct.get(productKey) || 0) + qty;
+        combinedQuantityByProduct.set(productKey, combinedQuantity);
         const unitPrice = Number(item.unitPrice ?? product.sellingPrice);
         if (!Number.isFinite(unitPrice) || unitPrice < 0) throw new ApiError(400, `Invalid price for "${product.name}".`);
         const costPriceAtSale = Number.isFinite(Number(item.costPrice)) && Number(item.costPrice) >= 0
@@ -222,6 +257,15 @@ const createSale = async ({ payload, user }) => {
           totalRevenue,
           profit: totalRevenue - totalCost
         });
+      }
+
+      if (!skipStockCheck) {
+        for (const [productId, combinedQuantity] of combinedQuantityByProduct.entries()) {
+          const product = await Product.findById(productId).session(session);
+          if (product && combinedQuantity > product.quantity && !settings.allowBackorders && user.role.name !== 'Super Admin') {
+            throw new ApiError(400, `Not enough stock for "${product.name}". Available: ${product.quantity}, requested: ${combinedQuantity}.`);
+          }
+        }
       }
 
       const subtotal = saleItems.reduce((s, i) => s + i.subtotal, 0);
@@ -279,14 +323,15 @@ const createSale = async ({ payload, user }) => {
 
       // Stock movements (skipped for on-demand sales where goods never enter own stock)
       if (deductStock) {
-        for (const item of saleItems) {
+        for (const [productId, combinedQuantity] of combinedQuantityByProduct.entries()) {
+          const item = saleItems.find((candidate) => String(candidate.product) === productId);
           await applyStockMovement({
-            productId: item.product,
+            productId,
             type: 'SALE',
-            quantity: item.quantity,
+            quantity: combinedQuantity,
             reason: `Sold on ${sale.saleNumber}`,
             reference: sale.saleNumber,
-            unitPrice: item.unitPrice,
+            unitPrice: item?.unitPrice || 0,
             sale: sale._id,
             user,
             session
@@ -309,6 +354,7 @@ const createSale = async ({ payload, user }) => {
               customer: customer._id,
               customerName: customer.name,
               receivedBy: user._id,
+              paymentDate: sale.createdAt || new Date(),
               notes: (paymentMethod === 'LOAN' || paymentMethod === 'CREDIT') ? 'Down payment on credit sale' : undefined
             }
           ],
@@ -344,11 +390,15 @@ const createSale = async ({ payload, user }) => {
             return {
               product: i.product,
               productName: i.productName,
+              productSku: i.sku,
+              saleItemIndex: idx,
               quantity: i.quantity,
               unitPrice: i.unitPrice,
               totalAmount: itemTotal,
               amountPaid: paid,
               outstandingBalance: round2(Math.max(0, itemTotal - paid)),
+              borrowedAt: sale.createdAt || new Date(),
+              paidAt: paid >= itemTotal - 0.001 ? (sale.createdAt || new Date()) : undefined,
               status: computeItemStatus(itemTotal, paid)
             };
           });
@@ -370,11 +420,15 @@ const createSale = async ({ payload, user }) => {
             return {
               product: i.product,
               productName: i.productName,
+              productSku: i.sku,
+              saleItemIndex: idx,
               quantity: i.quantity,
               unitPrice: i.unitPrice,
               totalAmount: itemTotal,
               amountPaid: itemPaid,
               outstandingBalance: itemOutstanding,
+              borrowedAt: sale.createdAt || new Date(),
+              paidAt: itemPaid >= itemTotal - 0.001 ? (sale.createdAt || new Date()) : undefined,
               status: computeItemStatus(itemTotal, itemPaid)
             };
           });
@@ -520,7 +574,9 @@ const cancelSale = async ({ saleId, reason, user }) => {
 };
 
 /** Adds a repayment to a loan (and updates the linked sale + customer). */
-const repayLoan = async ({ loanId, amount, method, reference, notes, user }) => {
+const repayLoan = async ({ loanId, amount, method, reference, notes, paymentDate, user }) => {
+  const paidOn = paymentDate ? new Date(paymentDate) : new Date();
+  if (Number.isNaN(paidOn.getTime())) throw new ApiError(400, 'Invalid payment date.');
   const session = await mongoose.startSession();
   try {
     let result;
@@ -553,6 +609,7 @@ const repayLoan = async ({ loanId, amount, method, reference, notes, user }) => 
             customer: loan.customer,
             customerName: loan.customerName,
             receivedBy: user._id,
+            paymentDate: paidOn,
             notes
           }
         ],
@@ -581,11 +638,10 @@ const repayLoan = async ({ loanId, amount, method, reference, notes, user }) => 
             // Fully repaid through the loan: convert the order into a sale now (no duplicate payments).
             const { finalizeOrder } = require('./orderService');
             await finalizeOrder({ order, session, user, customerAccountingDone: true });
-          } else if (order.status === 'PENDING' || order.status === 'CONFIRMED') {
-            order.status = 'PARTIALLY_PAID';
-            await order.save({ session });
-          } else if (order.balance <= 0.001) {
-            order.status = 'PAID';
+          } else {
+            if (order.status === 'PENDING' || order.status === 'CONFIRMED') {
+              order.status = 'PARTIALLY_PAID';
+            }
             await order.save({ session });
           }
         }
@@ -630,10 +686,12 @@ const repayLoan = async ({ loanId, amount, method, reference, notes, user }) => 
  * transaction. The payment amount is distributed loan-by-loan until it is exhausted, so an
  * entered amount automatically clears the full total debt when it is large enough.
  */
-const repayCustomerLoans = async ({ customerId, amount, method, reference, notes, user }) => {
+const repayCustomerLoans = async ({ customerId, amount, method, reference, notes, paymentDate, user }) => {
   const payAmount = Number(amount);
   if (!payAmount || payAmount <= 0) throw new ApiError(400, 'Payment amount must be greater than zero.');
   if (!['CASH', 'MOMO', 'BANK'].includes(method)) throw new ApiError(400, 'Payment method must be CASH, MOMO or BANK.');
+  const paidOn = paymentDate ? new Date(paymentDate) : new Date();
+  if (Number.isNaN(paidOn.getTime())) throw new ApiError(400, 'Invalid payment date.');
 
   const session = await mongoose.startSession();
   try {
@@ -675,6 +733,7 @@ const repayCustomerLoans = async ({ customerId, amount, method, reference, notes
               customer: customer._id,
               customerName: customer.name,
               receivedBy: user._id,
+              paymentDate: paidOn,
               notes
             }
           ],
@@ -756,27 +815,55 @@ const repayCustomerLoans = async ({ customerId, amount, method, reference, notes
 };
 
 /** Records a repayment against ONE specific loan item (product) only.
- *  All other products in the loan stay untouched. Payment history is preserved. */
-const repayLoanItem = async ({ loanId, loanItemIndex, amount, method, reference, notes, user }) => {
+ *  All other products in the loan stay untouched. Payment history is preserved.
+ *  The optional idempotencyKey makes repeated submissions (double-clicks,
+ *  network retries) return the already-recorded payment instead of charging twice. */
+const repayLoanItem = async ({
+  loanId,
+  loanItemIndex,
+  amount,
+  method,
+  reference,
+  notes,
+  paymentDate,
+  idempotencyKey,
+  user
+}) => {
   const payAmount = Number(amount);
   if (!payAmount || payAmount <= 0) throw new ApiError(400, 'Payment amount must be greater than zero.');
   if (!['CASH', 'MOMO', 'BANK'].includes(method)) throw new ApiError(400, 'Payment method must be CASH, MOMO or BANK.');
+  const paidOn = paymentDate ? new Date(paymentDate) : new Date();
+  if (Number.isNaN(paidOn.getTime())) throw new ApiError(400, 'Invalid payment date.');
+  const cleanKey = idempotencyKey ? String(idempotencyKey).trim().slice(0, 120) : undefined;
 
   const session = await mongoose.startSession();
   try {
     let result;
     await session.withTransaction(async () => {
+      // A retried request must not apply a second payment even if the loan is now paid.
+      if (cleanKey) {
+        const existing = await Payment.findOne({ idempotencyKey: cleanKey }).session(session);
+        if (existing) {
+          const existingLoan = existing.loan
+            ? await Loan.findById(existing.loan).session(session)
+            : null;
+          result = { loan: existingLoan, payment: existing, duplicate: true };
+          return;
+        }
+      }
+
       const loan = await Loan.findById(loanId).session(session);
       if (!loan) throw new ApiError(404, 'Loan not found.');
       if (['PAID', 'CANCELLED'].includes(loan.status)) {
         throw new ApiError(400, `This loan is already ${loan.status.toLowerCase()}.`);
       }
+      ensureItemMetadata(loan);
       const idx = Number(loanItemIndex);
       if (!Number.isInteger(idx) || idx < 0 || idx >= (loan.items || []).length) {
         throw new ApiError(400, 'Invalid loan item index.');
       }
       const item = loan.items[idx];
-      if ((item.status || 'ACTIVE') === 'REMOVED') {
+      if ((item.status || 'UNPAID') === 'REMOVED') {
         throw new ApiError(400, `"${item.productName}" was returned/removed and cannot receive payments.`);
       }
       normalizeLegacyItems(loan);
@@ -796,6 +883,8 @@ const repayLoanItem = async ({ loanId, loanItemIndex, amount, method, reference,
             method,
             reference,
             notes,
+            paymentDate: paidOn,
+            idempotencyKey: cleanKey,
             type: 'LOAN_REPAYMENT',
             sale: loan.sale,
             loan: loan._id,
@@ -812,6 +901,7 @@ const repayLoanItem = async ({ loanId, loanItemIndex, amount, method, reference,
       item.amountPaid = round2((Number(item.amountPaid) || 0) + payAmount);
       item.outstandingBalance = round2(Math.max(0, due - payAmount));
       item.status = computeItemStatus(itemTotal(item), item.amountPaid);
+      item.paidAt = item.status === 'PAID' ? paidOn : undefined;
       item.updatedAt = new Date();
       recomputeLoanFromItems(loan);
       await loan.save({ session });
@@ -846,10 +936,12 @@ const repayLoanItem = async ({ loanId, loanItemIndex, amount, method, reference,
       }
 
       const customer = await Customer.findById(loan.customer).session(session);
+      let customerOutstanding = null;
       if (customer) {
         customer.totalPaid += payAmount;
         customer.outstandingBalance = Math.max(0, customer.outstandingBalance - payAmount);
         await customer.save({ session });
+        customerOutstanding = customer.outstandingBalance;
       }
 
       await notify({
@@ -867,11 +959,16 @@ const repayLoanItem = async ({ loanId, loanItemIndex, amount, method, reference,
         entity: 'Loan',
         entityId: loan._id,
         description: `Repayment ${paymentNumber}: ${payAmount} RWF from ${loan.customerName} for "${item.productName}" on ${loan.loanNumber}. Item balance ${due} -> ${item.outstandingBalance}.`,
-        details: { paymentNumber, amount: payAmount, method, loanItemIndex: idx, loanItemName: item.productName, previousBalance, newBalance },
+        details: { paymentNumber, amount: payAmount, method, paymentDate: paidOn, loanItemIndex: idx, loanItemName: item.productName, previousBalance, newBalance },
         session
       });
 
-      result = { loan, payment };
+      result = {
+        loan,
+        payment,
+        customerOutstanding,
+        item: { index: idx, name: item.productName, status: item.status, outstandingBalance: item.outstandingBalance }
+      };
     });
     return result;
   } finally {
@@ -1105,4 +1202,20 @@ const deleteSale = async ({ saleId, user }) => {
   }
 };
 
-module.exports = { createSale, cancelSale, repayLoan, repayCustomerLoans, repayLoanItem, removeLoanItem, updateLoanItem, deleteSale, removeSaleRecord, round2, computeItemStatus, normalizeLegacyItems, recomputeLoanFromItems };
+module.exports = {
+  createSale,
+  cancelSale,
+  repayLoan,
+  repayCustomerLoans,
+  repayLoanItem,
+  removeLoanItem,
+  updateLoanItem,
+  deleteSale,
+  removeSaleRecord,
+  round2,
+  computeItemStatus,
+  normalizeItemStatus,
+  ensureItemMetadata,
+  normalizeLegacyItems,
+  recomputeLoanFromItems
+};

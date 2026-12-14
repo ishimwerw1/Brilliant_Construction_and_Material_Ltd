@@ -10,10 +10,26 @@ const Purchase = require('../models/Purchase');
 const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
 const StockTransaction = require('../models/StockTransaction');
+const Payment = require('../models/Payment');
 const { wrapAsync } = require('../middleware/errorHandler');
 
 const startOfDay = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
 const daysAgo = (n) => new Date(Date.now() - n * 86400000);
+
+/** Cheap fingerprint of business-data freshness for multi-user UI refresh. */
+exports.dataVersion = wrapAsync(async (_req, res) => {
+  const [product, sale, stock, payment, order] = await Promise.all([
+    Product.findOne().sort({ updatedAt: -1 }).select('updatedAt').lean(),
+    Sale.findOne().sort({ updatedAt: -1 }).select('updatedAt').lean(),
+    StockTransaction.findOne().sort({ createdAt: -1 }).select('createdAt').lean(),
+    Payment.findOne().sort({ updatedAt: -1 }).select('updatedAt').lean(),
+    Order.findOne().sort({ updatedAt: -1 }).select('updatedAt').lean()
+  ]);
+  const version = [product?.updatedAt, sale?.updatedAt, stock?.createdAt, payment?.updatedAt, order?.updatedAt]
+    .map((d) => (d ? new Date(d).getTime() : 0))
+    .join('-');
+  res.json({ success: true, data: { version } });
+});
 
 exports.overview = wrapAsync(async (req, res) => {
   await Loan.updateMany(

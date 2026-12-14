@@ -78,6 +78,17 @@ const PERMISSIONS = [
   'settings.manage',
   'notifications.read',
 
+  'financial.read',
+  'financial.export',
+  'financial.invoices.create',
+  'financial.invoices.update',
+  'financial.invoices.approve',
+  'financial.invoices.void',
+  'financial.reconcile',
+  'financial.entries.manage',
+  'financial.tax.manage',
+  'financial.settings.manage',
+
   'backups.create',
   'backups.read',
   'backups.restore',

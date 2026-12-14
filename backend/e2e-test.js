@@ -1,6 +1,6 @@
-/* End-to-end API test for Brilliant Construction stock system */
-const BASE = 'http://localhost:5000/api';
-const token = process.env.BCML_TOKEN;
+/* End-to-end API test for the Inventory Management System */
+const BASE = process.env.IMS_API_BASE || 'http://127.0.0.1:5000/api';
+const token = process.env.IMS_TOKEN || process.env.BCML_TOKEN;
 const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
 
 const req = async (method, path, body) => {
@@ -72,8 +72,12 @@ const req = async (method, path, body) => {
   console.log('OK', sale2.sale.saleNumber, 'total:', sale2.sale.total, 'paid:', sale2.sale.amountPaid, 'balance:', sale2.sale.balance);
 
   console.log('--- 7. Loans list + repay ---');
-  const loans = await req('GET', '/loans');
-  const loan = loans.loans.find((l) => l.status !== 'CANCELLED' && l.outstandingBalance > 0);
+  const loanGroups = await req('GET', '/loans?limit=100');
+  const customerWithDebt = loanGroups.customers.find((c) => c.outstandingBalance > 0);
+  if (!customerWithDebt) throw new Error('No customer with an outstanding loan balance found.');
+  const history = await req('GET', `/loans/customer/${customerWithDebt._id}`);
+  const loan = history.loans.find((l) => l.status !== 'CANCELLED' && l.outstandingBalance > 0);
+  if (!loan) throw new Error('No repayable loan found for the customer.');
   console.log('Loan found:', loan.loanNumber, 'outstanding:', loan.outstandingBalance);
   const repaid = await req('POST', `/loans/${loan._id}/repay`, { amount: Math.min(3000, loan.outstandingBalance), method: 'MOMO', reference: 'MP-123456' });
   console.log('Repayment OK. Remaining:', repaid.loan.outstandingBalance, 'status:', repaid.loan.status);

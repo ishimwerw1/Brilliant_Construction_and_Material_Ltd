@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 
 const productSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true },
+    name: { type: String, required: true, trim: true, index: true },
     sku: { type: String, required: true, unique: true, uppercase: true, trim: true },
     barcode: { type: String, trim: true, index: true },
     category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true },

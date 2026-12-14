@@ -4,6 +4,7 @@ const ApiError = require('../utils/ApiError');
 const { logAction, ACTIONS } = require('../services/auditService');
 const { wrapAsync } = require('../middleware/errorHandler');
 const { nextSequence } = require('../utils/generateCode');
+const { buildSearchRegex, relevanceScore } = require('../utils/search');
 
 const MAX_IMAGE_BYTES = 1_500_000;
 
@@ -55,7 +56,7 @@ const buildFilter = (query) => {
   if (query.status) filter.status = query.status;
   if (query.supplier) filter.supplier = query.supplier;
   if (query.search?.trim()) {
-    const s = new RegExp(query.search.trim(), 'i');
+    const s = buildSearchRegex(query.search);
     filter.$or = [{ name: s }, { sku: s }, { barcode: s }, { brand: s }];
   }
   if (query.stockState === 'low') {
@@ -69,6 +70,44 @@ const buildFilter = (query) => {
   }
   return filter;
 };
+
+/**
+ * Lightweight live-search endpoint used by the autocomplete fields.
+ * Returns only the fields the UI needs and ranks the closest matches first.
+ */
+exports.search = wrapAsync(async (req, res) => {
+  const query = String(req.query.q ?? req.query.search ?? '').trim();
+  const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 15));
+  if (!query) return res.json({ success: true, data: { products: [] } });
+
+  const s = buildSearchRegex(query);
+  const filter = {
+    status: 'ACTIVE',
+    $or: [{ name: s }, { sku: s }, { barcode: s }, { brand: s }]
+  };
+
+  // Fetch a few extra rows, then rank in memory for predictable relevance.
+  const products = await Product.find(filter)
+    .select('name sku barcode brand category unit quantity minStockLevel buyingPrice sellingPrice image status')
+    .populate('category', 'name')
+    .sort({ name: 1 })
+    .limit(limit * 4);
+
+  const ranked = products
+    .map((product) => ({
+      product,
+      score: relevanceScore(query, [
+        { value: product.barcode, weight: 1.3 },
+        { value: product.sku, weight: 1.2 },
+        { value: product.name, weight: 1 }
+      ])
+    }))
+    .sort((a, b) => b.score - a.score || a.product.name.localeCompare(b.product.name))
+    .slice(0, limit)
+    .map((row) => row.product);
+
+  res.json({ success: true, data: { products: ranked } });
+});
 
 exports.list = wrapAsync(async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);

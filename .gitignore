@@ -1,7 +1,67 @@
+# Dependencies
 node_modules/
+**/node_modules/
+
+# Environment / secrets
 .env
+.env.*
+!**/.env.example
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*
+secrets*
+
+# Build artifacts
 dist/
+build/
+.vite/
+coverage/
+
+# Logs
 *.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Local MongoDB database files
+backend/vendor/mongodb/data/
+**/mongod.lock
+*.wt
+*.wt.1
+collection.*.wt
+index-*.wt
+diagnostic.data/
+journal/
+local.*.wt
+
+# Runtime database directories
+data/
+db/
+database/
+runtime/
+tmp/
+temp/
+
+# Backups containing real business data
+backups/
+*.backup
+*.bak
+*.dump
+*.archive
+*.tar
+*.tar.gz
+*.tgz
+*.sql
+*.json.bak
+ims-backup-*.json
+bcml-backup-*.json
+
+# Editor / OS
 .DS_Store
+Thumbs.db
 .vscode/
 .idea/

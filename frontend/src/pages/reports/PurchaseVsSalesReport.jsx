@@ -3,6 +3,10 @@ import { Card, Row, Col, Form, Button, Table, Badge } from 'react-bootstrap'
 import api from '../../api/client'
 import Loading from '../../components/common/Loading'
 import StatCard from '../../components/common/StatCard'
+import ProductSearchSelect from '../../components/common/ProductSearchSelect'
+import SupplierSearchSelect from '../../components/common/SupplierSearchSelect'
+import CustomerSearchSelect from '../../components/common/CustomerSearchSelect'
+import useDebouncedValue from '../../hooks/useDebouncedValue'
 import { formatMoney } from '../../context/LanguageContext'
 import { downloadCsv } from '../../utils/export'
 
@@ -18,13 +22,13 @@ const today = () => {
 export default function PurchaseVsSalesReport() {
   const [from, setFrom] = useState(monthStart())
   const [to, setTo] = useState(today())
-  const [product, setProduct] = useState('')
-  const [supplier, setSupplier] = useState('')
-  const [customer, setCustomer] = useState('')
+  const [product, setProduct] = useState(null)
+  const [supplier, setSupplier] = useState(null)
+  const [customer, setCustomer] = useState(null)
   const [type, setType] = useState('ALL')
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebouncedValue(search, 280)
 
-  const [lookups, setLookups] = useState({ products: [], suppliers: [], customers: [] })
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
 
@@ -32,29 +36,25 @@ export default function PurchaseVsSalesReport() {
     setError('')
     setData(null)
     const params = { from, to }
-    if (product) params.product = product
-    if (supplier) params.supplier = supplier
-    if (customer) params.customer = customer
+    if (product?._id) params.product = product._id
+    if (supplier?._id) params.supplier = supplier._id
+    if (customer?._id) params.customer = customer._id
     if (type !== 'ALL') params.type = type
-    if (search.trim()) params.search = search.trim()
+    if (debouncedSearch.trim()) params.search = debouncedSearch.trim()
     api.get('/reports/purchase-vs-sales', { params })
       .then((r) => setData(r.data.data))
       .catch((err) => setError(err?.response?.data?.message || 'Failed to load the analysis'))
-  }, [from, to, product, supplier, customer, type, search])
-
-  useEffect(() => {
-    api.get('/products', { params: { limit: 300, status: 'ACTIVE' } }).then((r) =>
-      setLookups((l) => ({ ...l, products: r.data.data.products }))
-    ).catch(() => { })
-    api.get('/suppliers', { params: { limit: 300, status: 'ACTIVE' } }).then((r) =>
-      setLookups((l) => ({ ...l, suppliers: r.data.data.suppliers }))
-    ).catch(() => { })
-    api.get('/customers', { params: { limit: 300, status: 'ACTIVE' } }).then((r) =>
-      setLookups((l) => ({ ...l, customers: r.data.data.customers }))
-    ).catch(() => { })
-  }, [])
+  }, [from, to, product, supplier, customer, type, debouncedSearch])
 
   useEffect(() => { load() }, [load])
+
+  const clearFilters = () => {
+    setProduct(null)
+    setSupplier(null)
+    setCustomer(null)
+    setType('ALL')
+    setSearch('')
+  }
 
   const csvRows = useMemo(() => {
     if (!data) return []
@@ -86,7 +86,7 @@ export default function PurchaseVsSalesReport() {
     <div className="pbs-sheet">
       {/* Print header — only visible when printing */}
       <div className="pbs-print-header">
-        <div className="pbs-print-company">BRILLIANT CONSTRUCTION AND MATERIAL LTD</div>
+        <div className="pbs-print-company">INVENTORY MANAGEMENT SYSTEM</div>
         <div className="pbs-print-title">Purchase vs Sales Analysis</div>
         <div className="pbs-print-meta">Period: {periodLabel} · Generated {new Date().toLocaleString()}</div>
       </div>
@@ -121,28 +121,37 @@ export default function PurchaseVsSalesReport() {
       {/* Filters */}
       <Card body className="mb-3 no-print">
         <Row className="g-2 align-items-end">
-          <Col xs={6} md={3} xl={2}>
+          <Col xs={12} md={6} xl={3}>
             <Form.Label className="small text-muted mb-1">Product</Form.Label>
-            <Form.Select size="sm" value={product} onChange={(e) => setProduct(e.target.value)}>
-              <option value="">All products</option>
-              {lookups.products.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
-            </Form.Select>
+            <ProductSearchSelect
+              size="sm"
+              value={product}
+              onSelect={setProduct}
+              onClear={() => setProduct(null)}
+              placeholder="All products..."
+            />
           </Col>
-          <Col xs={6} md={3} xl={2}>
+          <Col xs={12} md={6} xl={3}>
             <Form.Label className="small text-muted mb-1">Supplier</Form.Label>
-            <Form.Select size="sm" value={supplier} onChange={(e) => setSupplier(e.target.value)}>
-              <option value="">All suppliers</option>
-              {lookups.suppliers.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
-            </Form.Select>
+            <SupplierSearchSelect
+              size="sm"
+              value={supplier}
+              onSelect={setSupplier}
+              onClear={() => setSupplier(null)}
+              placeholder="All suppliers..."
+            />
           </Col>
-          <Col xs={6} md={3} xl={2}>
+          <Col xs={12} md={6} xl={3}>
             <Form.Label className="small text-muted mb-1">Customer</Form.Label>
-            <Form.Select size="sm" value={customer} onChange={(e) => setCustomer(e.target.value)}>
-              <option value="">All customers</option>
-              {lookups.customers.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
-            </Form.Select>
+            <CustomerSearchSelect
+              size="sm"
+              value={customer}
+              onSelect={setCustomer}
+              onClear={() => setCustomer(null)}
+              placeholder="All customers..."
+            />
           </Col>
-          <Col xs={6} md={3} xl={2}>
+          <Col xs={6} md={3} xl={3}>
             <Form.Label className="small text-muted mb-1">Sale Type</Form.Label>
             <Form.Select size="sm" value={type} onChange={(e) => setType(e.target.value)}>
               <option value="ALL">All types</option>
@@ -154,6 +163,11 @@ export default function PurchaseVsSalesReport() {
           <Col xs={12} md={6} xl={4}>
             <Form.Label className="small text-muted mb-1">Search product / SKU</Form.Label>
             <Form.Control size="sm" type="search" placeholder="Search product or SKU..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          </Col>
+          <Col xs={12} md={6} xl={2}>
+            <Button size="sm" variant="light" className="border w-100" onClick={clearFilters}>
+              <i className="bi bi-x-circle me-1" />Clear filters
+            </Button>
           </Col>
         </Row>
       </Card>

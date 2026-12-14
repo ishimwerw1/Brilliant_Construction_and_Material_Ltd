@@ -4,13 +4,50 @@ const StockTransaction = require('../models/StockTransaction');
 const ApiError = require('../utils/ApiError');
 const { logAction, ACTIONS } = require('../services/auditService');
 const { wrapAsync } = require('../middleware/errorHandler');
+const { buildSearchRegex, relevanceScore } = require('../utils/search');
+
+/**
+ * Lightweight live-search endpoint for autocomplete fields.
+ * Does not run the product-value aggregation used by the full supplier list.
+ */
+exports.search = wrapAsync(async (req, res) => {
+  const query = String(req.query.q ?? req.query.search ?? '').trim();
+  const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
+  if (!query) return res.json({ success: true, data: { suppliers: [] } });
+
+  const s = buildSearchRegex(query);
+  const filter = {
+    status: req.query.status || 'ACTIVE',
+    $or: [{ name: s }, { companyName: s }, { phone: s }, { email: s }]
+  };
+
+  const suppliers = await Supplier.find(filter)
+    .select('name companyName phone email address status')
+    .sort({ name: 1 })
+    .limit(limit * 3);
+
+  const ranked = suppliers
+    .map((supplier) => ({
+      supplier,
+      score: relevanceScore(query, [
+        { value: supplier.phone, weight: 1.3 },
+        { value: supplier.name, weight: 1 },
+        { value: supplier.companyName, weight: 0.9 }
+      ])
+    }))
+    .sort((a, b) => b.score - a.score || a.supplier.name.localeCompare(b.supplier.name))
+    .slice(0, limit)
+    .map((row) => row.supplier);
+
+  res.json({ success: true, data: { suppliers: ranked } });
+});
 
 exports.list = wrapAsync(async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Number(req.query.limit) || 20);
   const filter = {};
   if (req.query.search?.trim()) {
-    const s = new RegExp(req.query.search.trim(), 'i');
+    const s = buildSearchRegex(req.query.search);
     filter.$or = [{ name: s }, { companyName: s }, { phone: s }, { email: s }];
   }
   if (req.query.status) filter.status = req.query.status;

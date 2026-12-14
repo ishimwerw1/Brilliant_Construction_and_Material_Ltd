@@ -9,7 +9,9 @@ const signToken = (user) =>
 
 exports.login = wrapAsync(async (req, res) => {
   const { username, password } = req.body;
-  if (!username || !password) throw new ApiError(400, 'Username and password are required.');
+  if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+    throw new ApiError(400, 'Username and password are required.');
+  }
 
   const user = await User.findOne({
     $or: [{ username: String(username).toLowerCase() }, { email: String(username).toLowerCase() }]

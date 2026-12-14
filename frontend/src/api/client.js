@@ -1,7 +1,10 @@
 import axios from 'axios';
 
+// Default to the same local server that serves this application, so the system
+// works completely offline. Set VITE_API_URL only if you intentionally use a
+// separate backend host.
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'https://backend-576f.onrender.com/api',
+  baseURL: import.meta.env.VITE_API_URL || '/api',
   headers: {
     'Content-Type': 'application/json',
   },

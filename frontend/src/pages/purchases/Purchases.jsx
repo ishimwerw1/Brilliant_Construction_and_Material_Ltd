@@ -4,10 +4,12 @@ import api, { getError } from '../../api/client'
 import DataTable from '../../components/common/DataTable'
 import StatusBadge from '../../components/common/StatusBadge'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
+import ProductSearchSelect from '../../components/common/ProductSearchSelect'
+import SupplierSearchSelect from '../../components/common/SupplierSearchSelect'
 import { formatMoney } from '../../context/LanguageContext'
 import { useAuth } from '../../context/AuthContext'
 
-const emptyItem = { product: '', productName: '', quantity: 1, costPrice: 0 }
+const emptyItem = { product: '', productName: '', productData: null, quantity: 1, costPrice: 0 }
 
 const emptyForm = {
   supplier: '',
@@ -33,11 +35,12 @@ export default function Purchases() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
 
-  const [suppliers, setSuppliers] = useState([])
+  const [supplierFilterData, setSupplierFilterData] = useState(null)
   const [products, setProducts] = useState([])
 
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState(emptyForm)
+  const [selectedSupplier, setSelectedSupplier] = useState(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -75,11 +78,7 @@ export default function Purchases() {
 
   const loadLookups = useCallback(async () => {
     try {
-      const [supRes, prodRes] = await Promise.all([
-        api.get('/suppliers', { params: { limit: 200, status: 'ACTIVE' } }),
-        api.get('/products', { params: { limit: 200, status: 'ACTIVE' } })
-      ])
-      setSuppliers(supRes.data.data.suppliers)
+      const prodRes = await api.get('/products', { params: { limit: 200, status: 'ACTIVE' } })
       setProducts(prodRes.data.data.products)
     } catch { /* silent */ }
   }, [])
@@ -87,7 +86,7 @@ export default function Purchases() {
   useEffect(() => { load() }, [load])
   useEffect(() => { loadLookups() }, [loadLookups])
 
-  const selectedSupplier = suppliers.find((s) => s._id === form.supplier)
+  const selectedSupplierInfo = selectedSupplier
 
   const computedTotal = form.items.reduce((sum, item) => sum + (item.quantity * item.costPrice), 0)
   const amountPaidNum = Number(form.amountPaid || 0)
@@ -107,11 +106,6 @@ export default function Purchases() {
       items: form.items.map((item, i) => {
         if (i !== idx) return item
         const updated = { ...item, [field]: value }
-        if (field === 'product') {
-          const prod = products.find((p) => p._id === value)
-          updated.productName = prod?.name || ''
-          updated.costPrice = prod?.buyingPrice || 0
-        }
         if (field === 'quantity') {
           updated.quantity = Math.max(1, Number(value) || 1)
         }
@@ -123,8 +117,29 @@ export default function Purchases() {
     })
   }
 
+  const chooseProduct = (idx, product) => {
+    setForm((prev) => ({
+      ...prev,
+      items: prev.items.map((item, i) => (i === idx
+        ? {
+            ...item,
+            product: product?._id || '',
+            productData: product || null,
+            productName: product?.name || '',
+            costPrice: product ? Number(product.buyingPrice) || 0 : item.costPrice
+          }
+        : item))
+    }))
+  }
+
+  const chooseSupplier = (supplier) => {
+    setSelectedSupplier(supplier)
+    setForm((prev) => ({ ...prev, supplier: supplier?._id || '' }))
+  }
+
   const openForm = () => {
     setError('')
+    setSelectedSupplier(null)
     setForm({ ...emptyForm, items: [{ ...emptyItem }] })
     setShowForm(true)
   }
@@ -246,10 +261,15 @@ export default function Purchases() {
             <option value="PARTIALLY_PAID">PARTIALLY PAID</option>
             <option value="UNPAID">UNPAID</option>
           </Form.Select>
-          <Form.Select size="sm" value={supplierFilter} onChange={(e) => { setSupplierFilter(e.target.value); setPage(1) }} style={{ maxWidth: 180 }}>
-            <option value="">All Suppliers</option>
-            {suppliers.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
-          </Form.Select>
+          <div style={{ maxWidth: 240, minWidth: 190 }}>
+            <SupplierSearchSelect
+              value={supplierFilterData}
+              onSelect={(s) => { setSupplierFilterData(s); setSupplierFilter(s?._id || ''); setPage(1) }}
+              onClear={() => { setSupplierFilterData(null); setSupplierFilter(''); setPage(1) }}
+              placeholder="Filter by supplier..."
+              size="sm"
+            />
+          </div>
           <Form.Control size="sm" type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1) }} style={{ maxWidth: 155 }} />
           <Form.Control size="sm" type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1) }} style={{ maxWidth: 155 }} />
         </div>
@@ -425,18 +445,20 @@ export default function Purchases() {
               <Col md={8}>
                 <Form.Group>
                   <Form.Label>Supplier *</Form.Label>
-                  <Form.Select value={form.supplier} onChange={(e) => setForm({ ...form, supplier: e.target.value })} required>
-                    <option value="">Select supplier...</option>
-                    {suppliers.map((s) => <option key={s._id} value={s._id}>{s.name} ({s.phone})</option>)}
-                  </Form.Select>
+                  <SupplierSearchSelect
+                    value={selectedSupplier}
+                    onSelect={chooseSupplier}
+                    onClear={() => chooseSupplier(null)}
+                    placeholder="Search supplier by name, company or phone..."
+                  />
                 </Form.Group>
               </Col>
               <Col md={4}>
-                {selectedSupplier && (
+                {selectedSupplierInfo && (
                   <div className="small mt-4">
                     <div className="text-muted">Contact</div>
-                    <div className="fw-semibold">{selectedSupplier.phone}</div>
-                    {selectedSupplier.email && <div className="text-muted">{selectedSupplier.email}</div>}
+                    <div className="fw-semibold">{selectedSupplierInfo.phone}</div>
+                    {selectedSupplierInfo.email && <div className="text-muted">{selectedSupplierInfo.email}</div>}
                   </div>
                 )}
               </Col>
@@ -454,10 +476,15 @@ export default function Purchases() {
               <Row key={idx} className="g-2 mb-2 align-items-end">
                 <Col md={5}>
                   {idx === 0 && <Form.Label className="small text-muted">Product</Form.Label>}
-                  <Form.Select size="sm" value={item.product} onChange={(e) => updateItem(idx, 'product', e.target.value)} required>
-                    <option value="">Select product...</option>
-                    {products.map((p) => <option key={p._id} value={p._id}>{p.name} ({p.sku})</option>)}
-                  </Form.Select>
+                  <ProductSearchSelect
+                    size="sm"
+                    value={item.productData || (item.product ? products.find((p) => p._id === item.product) : null)}
+                    onSelect={(product) => chooseProduct(idx, product)}
+                    onClear={() => chooseProduct(idx, null)}
+                    placeholder="Search product by name, SKU or barcode..."
+                    priceField="buyingPrice"
+                    priceLabel="Cost"
+                  />
                 </Col>
                 <Col md={2}>
                   {idx === 0 && <Form.Label className="small text-muted">Qty</Form.Label>}

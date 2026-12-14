@@ -24,6 +24,9 @@ const errorHandler = (err, req, res, next) => {
   } else if (err.name === 'MongoServerError' && err.message.includes('duplicate key')) {
     statusCode = 409;
     message = 'Duplicate record detected.';
+  } else if (err.code === 'LIMIT_FILE_SIZE') {
+    statusCode = 413;
+    message = 'The uploaded file is too large.';
   } else if (
     err.name === 'MongoServerSelectionError' ||
     err.name === 'MongoNetworkError' ||
@@ -32,9 +35,10 @@ const errorHandler = (err, req, res, next) => {
       (err.message.includes('tlsv1 alert') || err.message.includes('buffering timed out')))
   ) {
     statusCode = 503;
-    message =
-      'Cannot reach the cloud database. Check your internet connection. ' +
-      'If this persists, the server IP may need to be allowed in MongoDB Atlas (Network Access).';
+    message = process.env.NODE_ENV === 'production'
+      ? 'The database is temporarily unavailable. Please try again shortly.'
+      : 'Cannot reach the database. The local database may still be starting. ' +
+        'Wait a few seconds and retry; if it persists, restart the application.';
   }
 
   if (statusCode >= 500) {
@@ -42,7 +46,10 @@ const errorHandler = (err, req, res, next) => {
     message = process.env.NODE_ENV === 'production' ? 'Internal server error' : message;
   }
 
-  res.status(statusCode).json({ success: false, message, errors });
+  const payload = { success: false, message, errors };
+  if (err.duplicates) payload.duplicates = err.duplicates;
+  if (err.details) payload.details = err.details;
+  res.status(statusCode).json(payload);
 };
 
 const wrapAsync = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);

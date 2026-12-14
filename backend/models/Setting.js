@@ -2,11 +2,11 @@ const mongoose = require('mongoose');
 
 const settingSchema = new mongoose.Schema(
   {
-    companyName: { type: String, default: 'Brilliant Construction and Materials Ltd' },
-    slogan: { type: String, default: 'Quality Plumbing & Water Solutions' },
-    phone: { type: String, default: '+250 700 000 000' },
-    email: { type: String, default: 'info@brilliantconstruction.rw' },
-    address: { type: String, default: 'Kigali, Rwanda' },
+    companyName: { type: String, default: 'Inventory Management System' },
+    slogan: { type: String, default: 'Inventory, Sales & Stock Management' },
+    phone: { type: String, default: '' },
+    email: { type: String, default: 'info@inventory.local' },
+    address: { type: String, default: '' },
     currency: { type: String, default: 'RWF' },
     logoUrl: { type: String, default: '/logo.png' },
     allowBackorders: { type: Boolean, default: false },

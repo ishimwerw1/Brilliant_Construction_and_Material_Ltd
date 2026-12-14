@@ -8,6 +8,7 @@ import LoanItemActions from '../../components/loans/LoanItemActions'
 import Loading from '../../components/common/Loading'
 import { formatMoney } from '../../context/LanguageContext'
 import { useAuth } from '../../context/AuthContext'
+import { formatDateTime, todayString } from '../../utils/loanUtils'
 
 export default function LoanDetail() {
   const { id } = useParams()
@@ -18,7 +19,7 @@ export default function LoanDetail() {
   const [showConfirm, setShowConfirm] = useState(false)
   const [showCancel, setShowCancel] = useState(false)
   const [showDueDate, setShowDueDate] = useState(false)
-  const [form, setForm] = useState({ amount: '', method: 'CASH', reference: '', notes: '' })
+  const [form, setForm] = useState({ amount: '', method: 'CASH', reference: '', notes: '', paymentDate: todayString() })
   const [cancelReason, setCancelReason] = useState('')
   const [newDueDate, setNewDueDate] = useState('')
   const [error, setError] = useState('')
@@ -29,7 +30,7 @@ export default function LoanDetail() {
 
   // Per-item modal states
   const [itemPayTarget, setItemPayTarget] = useState(null)
-  const [itemPayForm, setItemPayForm] = useState({ amount: '', method: 'CASH', reference: '', notes: '' })
+  const [itemPayForm, setItemPayForm] = useState({ amount: '', method: 'CASH', reference: '', notes: '', paymentDate: todayString() })
   const [savingItemPay, setSavingItemPay] = useState(false)
   const [itemPayError, setItemPayError] = useState('')
 
@@ -61,7 +62,7 @@ export default function LoanDetail() {
   const displayedItems = itemFilter === 'PAID' ? paidItems : itemFilter === 'UNPAID' ? unpaidItems : activeItems
 
   const startRepay = () => {
-    setForm({ amount: loan.outstandingBalance.toString(), method: 'CASH', reference: '', notes: '' })
+    setForm({ amount: loan.outstandingBalance.toString(), method: 'CASH', reference: '', notes: '', paymentDate: todayString() })
     setError('')
     setShowRepay(true)
   }
@@ -82,7 +83,8 @@ export default function LoanDetail() {
         amount: Number(form.amount),
         method: form.method,
         reference: form.reference || undefined,
-        notes: form.notes || undefined
+        notes: form.notes || undefined,
+        paymentDate: form.paymentDate || undefined
       })
       setShowConfirm(false)
       setSuccessMsg(`Repayment of ${formatMoney(Number(form.amount))} recorded.`)
@@ -139,7 +141,7 @@ export default function LoanDetail() {
   // --- Per-item actions ---
   const startItemPay = (item, idx) => {
     setItemPayTarget({ item, idx })
-    setItemPayForm({ amount: String(Number(item.outstandingBalance) || 0), method: 'CASH', reference: '', notes: '' })
+    setItemPayForm({ amount: String(Number(item.outstandingBalance) || 0), method: 'CASH', reference: '', notes: '', paymentDate: todayString() })
     setItemPayError('')
   }
 
@@ -155,7 +157,7 @@ export default function LoanDetail() {
     try {
       await api.post(
         `/loans/${loan._id}/items/${itemPayTarget.idx}/pay`,
-        { amount: amt, method: itemPayForm.method, reference: itemPayForm.reference || undefined, notes: itemPayForm.notes || undefined }
+        { amount: amt, method: itemPayForm.method, reference: itemPayForm.reference || undefined, notes: itemPayForm.notes || undefined, paymentDate: itemPayForm.paymentDate || undefined }
       )
       setSuccessMsg(`Payment of ${formatMoney(amt)} recorded for "${itemPayTarget.item.productName}".`)
       setItemPayTarget(null)
@@ -326,7 +328,7 @@ export default function LoanDetail() {
                 {payments.map((p) => (
                   <tr key={p._id}>
                     <td className="fw-semibold">{p.paymentNumber}</td>
-                    <td className="small">{new Date(p.createdAt).toLocaleString()}</td>
+                    <td className="small" title={`Recorded ${formatDateTime(p.createdAt)}`}>{formatDateTime(p.paymentDate || p.createdAt)}</td>
                     <td className="fw-semibold text-success">{formatMoney(p.amount)}</td>
                     <td><StatusBadge value={p.method} /></td>
                     <td className="small">{p.loanItemName || <span className="text-muted">—</span>}</td>
@@ -389,10 +391,20 @@ export default function LoanDetail() {
             <Alert variant="info" className="py-2 small">
               Outstanding balance: <strong>{formatMoney(loan.outstandingBalance)}</strong>
             </Alert>
-            <Form.Group className="mb-2">
-              <Form.Label className="small fw-semibold">Payment Amount (RWF) *</Form.Label>
-              <Form.Control type="number" min="1" max={loan.outstandingBalance} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required autoFocus />
-            </Form.Group>
+            <Row className="g-2">
+              <Col xs={12} md={6}>
+                <Form.Group className="mb-2">
+                  <Form.Label className="small fw-semibold">Payment Amount (RWF) *</Form.Label>
+                  <Form.Control type="number" min="1" max={loan.outstandingBalance} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required autoFocus />
+                </Form.Group>
+              </Col>
+              <Col xs={12} md={6}>
+                <Form.Group className="mb-2">
+                  <Form.Label className="small fw-semibold">Payment Date</Form.Label>
+                  <Form.Control type="date" max={todayString()} value={form.paymentDate} onChange={(e) => setForm({ ...form, paymentDate: e.target.value })} />
+                </Form.Group>
+              </Col>
+            </Row>
             <Form.Group className="mb-2">
               <Form.Label className="small fw-semibold">Method *</Form.Label>
               <Form.Select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>
@@ -486,10 +498,20 @@ export default function LoanDetail() {
                 Remaining balance: <strong>{formatMoney(Number(itemPayTarget.item.outstandingBalance) || 0)}</strong>
               </Alert>
             )}
-            <Form.Group className="mb-2">
-              <Form.Label className="small fw-semibold">Payment Amount (RWF) *</Form.Label>
-              <Form.Control type="number" min="1" max={Number(itemPayTarget?.item?.outstandingBalance) || 0} value={itemPayForm.amount} onChange={(e) => setItemPayForm({ ...itemPayForm, amount: e.target.value })} required autoFocus />
-            </Form.Group>
+            <Row className="g-2">
+              <Col xs={12} md={6}>
+                <Form.Group className="mb-2">
+                  <Form.Label className="small fw-semibold">Payment Amount (RWF) *</Form.Label>
+                  <Form.Control type="number" min="1" max={Number(itemPayTarget?.item?.outstandingBalance) || 0} value={itemPayForm.amount} onChange={(e) => setItemPayForm({ ...itemPayForm, amount: e.target.value })} required autoFocus />
+                </Form.Group>
+              </Col>
+              <Col xs={12} md={6}>
+                <Form.Group className="mb-2">
+                  <Form.Label className="small fw-semibold">Payment Date</Form.Label>
+                  <Form.Control type="date" max={todayString()} value={itemPayForm.paymentDate} onChange={(e) => setItemPayForm({ ...itemPayForm, paymentDate: e.target.value })} />
+                </Form.Group>
+              </Col>
+            </Row>
             <Form.Group className="mb-2">
               <Form.Label className="small fw-semibold">Method *</Form.Label>
               <Form.Select value={itemPayForm.method} onChange={(e) => setItemPayForm({ ...itemPayForm, method: e.target.value })}>

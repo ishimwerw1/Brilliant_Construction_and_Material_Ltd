@@ -10,11 +10,14 @@ exports.list = wrapAsync(async (req, res) => {
   const limit = Math.min(100, Number(req.query.limit) || 20);
   const search = req.query.search?.trim();
   const filter = {};
-  if (search) filter.$or = [
-    { fullName: new RegExp(search, 'i') },
-    { username: new RegExp(search, 'i') },
-    { email: new RegExp(search, 'i') }
-  ];
+  if (search) {
+    const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.$or = [
+    { fullName: new RegExp(safe, 'i') },
+    { username: new RegExp(safe, 'i') },
+    { email: new RegExp(safe, 'i') }
+    ];
+  }
 
   const [users, total] = await Promise.all([
     User.find(filter).populate('role').populate('addedBy', 'fullName username').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
@@ -35,7 +38,9 @@ exports.create = wrapAsync(async (req, res) => {
   if (!fullName || !username || !email || !password || !roleId) {
     throw new ApiError(400, 'Full name, username, email, password and role are required.');
   }
-  if (password.length < 6) throw new ApiError(400, 'Password must be at least 6 characters.');
+  if (typeof password !== 'string' || password.length < 6) {
+    throw new ApiError(400, 'Password must be at least 6 characters.');
+  }
   const role = await Role.findById(roleId);
   if (!role) throw new ApiError(404, 'Role not found.');
   if (role.name === 'Super Admin' && !isSuperAdmin(req.user)) {

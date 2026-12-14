@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Card, Row, Col, Form, Button, Modal, InputGroup, Alert, Table, ListGroup } from 'react-bootstrap'
+import { Card, Row, Col, Form, Button, Modal, InputGroup, Alert, Table } from 'react-bootstrap'
 import api, { getError } from '../../api/client'
+import ProductSearchSelect from '../../components/common/ProductSearchSelect'
+import CustomerSearchSelect from '../../components/common/CustomerSearchSelect'
+import SupplierSearchSelect from '../../components/common/SupplierSearchSelect'
 import StatusBadge from '../../components/common/StatusBadge'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
 import { formatMoney } from '../../context/LanguageContext'
@@ -344,11 +347,8 @@ export default function OnDemandSale() {
 /* ---------------- New On-Demand Sale modal ---------------- */
 
 function NewOnDemandModal({ show, onHide, saving, setSaving, onCreated }) {
-  const [products, setProducts] = useState([])
   const [suppliers, setSuppliers] = useState([])
 
-  const [customerQuery, setCustomerQuery] = useState('')
-  const [customerResults, setCustomerResults] = useState([])
   const [customer, setCustomer] = useState(null)
   const [newCustomer, setNewCustomer] = useState({ name: '', phone: '' })
 
@@ -357,7 +357,6 @@ function NewOnDemandModal({ show, onHide, saving, setSaving, onCreated }) {
   const [savingSupplier, setSavingSupplier] = useState(false)
 
   const [lines, setLines] = useState([])
-  const [productSearch, setProductSearch] = useState('')
   const [amountPaid, setAmountPaid] = useState('')
   const [supplierPayments, setSupplierPayments] = useState({})
   const [paymentMethod, setPaymentMethod] = useState('CASH')
@@ -368,32 +367,10 @@ function NewOnDemandModal({ show, onHide, saving, setSaving, onCreated }) {
 
   useEffect(() => {
     if (!show) return
-    api.get('/products', { params: { limit: 300, status: 'ACTIVE' } })
-      .then((r) => setProducts(r.data.data.products))
-      .catch((e) => setError(getError(e)))
     api.get('/suppliers', { params: { limit: 100 } })
       .then((r) => setSuppliers(r.data.data.suppliers))
       .catch((e) => setError(getError(e)))
   }, [show])
-
-  const filteredProducts = useMemo(() => {
-    const q = productSearch.trim().toLowerCase()
-    if (!q) return products
-    return products.filter((p) =>
-      p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q)
-    )
-  }, [products, productSearch])
-
-  useEffect(() => {
-    if (!customerQuery.trim() || customerQuery.length < 2) { setCustomerResults([]); return }
-    const t = setTimeout(async () => {
-      try {
-        const { data } = await api.get('/customers', { params: { search: customerQuery.trim(), limit: 8 } })
-        setCustomerResults(data.data.customers)
-      } catch { /* silent */ }
-    }, 300)
-    return () => clearTimeout(t)
-  }, [customerQuery])
 
   const totals = useMemo(() => {
     const revenue = lines.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.sellingPrice) || 0), 0)
@@ -407,7 +384,7 @@ function NewOnDemandModal({ show, onHide, saving, setSaving, onCreated }) {
       if (!l.supplier) continue
       const key = String(l.supplier)
       if (!map.has(key)) {
-        const s = suppliers.find((x) => String(x._id) === key)
+        const s = suppliers.find((x) => String(x._id) === key) || l.supplierData
         map.set(key, { id: l.supplier, key, name: s?.name || 'Supplier', cost: 0 })
       }
       map.get(key).cost += (Number(l.quantity) || 0) * (Number(l.supplierCostPrice) || 0)
@@ -419,13 +396,26 @@ function NewOnDemandModal({ show, onHide, saving, setSaving, onCreated }) {
   const maxCustomerPaid = totals.revenue
   const maxSupplierPaid = totals.cost
 
-  const addLine = () => setLines((prev) => [...prev, { supplier: '', product: '', productName: '', quantity: 1, supplierCostPrice: '', sellingPrice: '' }])
+  const addLine = () => setLines((prev) => [...prev, { supplier: '', supplierData: null, product: '', productData: null, productName: '', quantity: 1, supplierCostPrice: '', sellingPrice: '' }])
 
-  const pickProduct = (idx, pid) => {
-    const p = products.find((x) => x._id === pid)
-    setLines((prev) => prev.map((l, i) => i === idx
-      ? { ...l, product: pid, productName: p?.name || '', quantity: 1, supplierCostPrice: Number(p?.buyingPrice) || '', sellingPrice: p?.sellingPrice || '' }
-      : l))
+  const pickProduct = (idx, product) => {
+    setLines((prev) => prev.map((line, i) => i === idx
+      ? {
+          ...line,
+          product: product?._id || '',
+          productData: product || null,
+          productName: product?.name || line.productName,
+          quantity: product ? 1 : line.quantity,
+          supplierCostPrice: product ? (Number(product.buyingPrice) || '') : line.supplierCostPrice,
+          sellingPrice: product ? product.sellingPrice : line.sellingPrice
+        }
+      : line))
+  }
+
+  const pickSupplier = (idx, supplier) => {
+    setLines((prev) => prev.map((line, i) => i === idx
+      ? { ...line, supplier: supplier?._id || '', supplierData: supplier || null }
+      : line))
   }
 
   const updateLine = (idx, patch) => setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)))
@@ -484,8 +474,8 @@ function NewOnDemandModal({ show, onHide, saving, setSaving, onCreated }) {
         dueDate: dueDate || undefined,
         notes: notes || undefined
       })
-      setCustomer(null); setCustomerQuery(''); setLines([])
-      setProductSearch(''); setAmountPaid(''); setSupplierPayments({}); setPaymentReference(''); setDueDate(''); setNotes('')
+      setCustomer(null); setLines([])
+      setAmountPaid(''); setSupplierPayments({}); setPaymentReference(''); setDueDate(''); setNotes('')
       onCreated()
     } catch (err) {
       setError(getError(err))
@@ -510,31 +500,14 @@ function NewOnDemandModal({ show, onHide, saving, setSaving, onCreated }) {
         <Row className="g-3">
           <Col md={6}>
             <Form.Label className="small fw-semibold">1. Customer</Form.Label>
-            {customer ? (
-              <div className="d-flex justify-content-between align-items-center border rounded p-2 bg-light mb-2">
-                <span className="small"><strong>{customer.name}</strong> <span className="text-muted">{customer.phone}</span></span>
-                <Button size="sm" variant="link" onClick={() => { setCustomer(null); setCustomerQuery('') }}>change</Button>
-              </div>
-            ) : (
-              <div className="position-relative mb-2">
-                <InputGroup>
-                  <InputGroup.Text><i className="bi bi-person-search" /></InputGroup.Text>
-                  <Form.Control placeholder="Search existing customer..." value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} />
-                </InputGroup>
-                {customerResults.length > 0 && (
-                  <ListGroup className="position-absolute w-100 shadow-sm" style={{ zIndex: 10 }}>
-                    {customerResults.map((c) => (
-                      <ListGroup.Item action key={c._id} onClick={() => { setCustomer(c); setCustomerQuery(c.name); setCustomerResults([]) }}>
-                        <span className="small"><i className="bi bi-person me-1" />{c.name}</span>
-                        <span className="text-muted ms-2 small">{c.phone}</span>
-                      </ListGroup.Item>
-                    ))}
-                  </ListGroup>
-                )}
-              </div>
-            )}
+            <CustomerSearchSelect
+              value={customer}
+              onSelect={setCustomer}
+              onClear={() => setCustomer(null)}
+              placeholder="Search existing customer by name or phone..."
+            />
             {!customer && (
-              <Row className="g-2">
+              <Row className="g-2 mt-1">
                 <Col xs={7}><Form.Control size="sm" placeholder="New customer name" value={newCustomer.name} onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })} /></Col>
                 <Col xs={5}><Form.Control size="sm" placeholder="Phone" value={newCustomer.phone} onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })} /></Col>
               </Row>
@@ -543,12 +516,10 @@ function NewOnDemandModal({ show, onHide, saving, setSaving, onCreated }) {
 
           <Col md={6}>
             <Form.Label className="small fw-semibold">2. Products</Form.Label>
-            <InputGroup size="sm">
-              <InputGroup.Text><i className="bi bi-search" /></InputGroup.Text>
-              <Form.Control placeholder="Search products by name, SKU or barcode..." value={productSearch} onChange={(e) => setProductSearch(e.target.value)} />
-            </InputGroup>
-            <div className="d-flex justify-content-between align-items-center small text-muted mt-1">
-              <span>Pick a supplier and product for each line below.</span>
+            <div className="small text-muted">
+              Pick a supplier and search the catalogue for each line below. You can also type a free-text product name.
+            </div>
+            <div className="d-flex justify-content-end mt-1">
               <Button size="sm" variant="link" className="p-0 text-primary text-decoration-none" onClick={() => { setError(''); setShowQuickSupplier(true) }}>
                 <i className="bi bi-plus-lg me-1" />Add Supplier
               </Button>
@@ -561,17 +532,25 @@ function NewOnDemandModal({ show, onHide, saving, setSaving, onCreated }) {
             <Row className="g-2 align-items-center">
               <Col md={3}>
                 <Form.Label className="small fw-semibold mb-0" style={{ fontSize: '0.65rem' }}>Supplier *</Form.Label>
-                <Form.Select size="sm" value={l.supplier} onChange={(e) => updateLine(idx, { supplier: e.target.value })}>
-                  <option value="">Select supplier...</option>
-                  {suppliers.map((s) => <option key={s._id} value={s._id}>{s.name} {s.companyName ? `(${s.companyName})` : ''}</option>)}
-                </Form.Select>
+                <SupplierSearchSelect
+                  size="sm"
+                  value={l.supplierData || suppliers.find((s) => s._id === l.supplier) || null}
+                  onSelect={(supplier) => pickSupplier(idx, supplier)}
+                  onClear={() => pickSupplier(idx, null)}
+                  placeholder="Search supplier..."
+                />
               </Col>
               <Col md={4}>
                 <Form.Label className="small fw-semibold mb-0" style={{ fontSize: '0.65rem' }}>Product (catalogue)</Form.Label>
-                <Form.Select size="sm" value={l.product} onChange={(e) => pickProduct(idx, e.target.value)}>
-                  <option value="">{filteredProducts.length === 0 && productSearch ? 'No products found' : 'Pick from catalogue or type below...'}</option>
-                  {filteredProducts.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
-                </Form.Select>
+                <ProductSearchSelect
+                  size="sm"
+                  value={l.productData || null}
+                  onSelect={(product) => pickProduct(idx, product)}
+                  onClear={() => pickProduct(idx, null)}
+                  placeholder="Search catalogue..."
+                  priceField="buyingPrice"
+                  priceLabel="Cost"
+                />
               </Col>
               <Col md={4}>
                 <Form.Label className="small fw-semibold mb-0" style={{ fontSize: '0.65rem' }}>Product name *</Form.Label>

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Modal, Form, Row, Col, Button, Alert } from 'react-bootstrap'
+import { Modal, Form, Row, Col, Button, Alert, Badge, Card } from 'react-bootstrap'
 import api from '../../api/client'
 import { getError } from '../../api/client'
+import SupplierSearchSelect from '../../components/common/SupplierSearchSelect'
 
 const UNITS = ['piece', 'meter', 'box', 'bag', 'packet', 'roll', 'liter', 'kg', 'carton']
 
@@ -15,35 +16,37 @@ export default function ProductForm({ show, onClose, onSaved, product }) {
   const isEdit = Boolean(product)
   const [form, setForm] = useState(empty)
   const [categories, setCategories] = useState([])
-  const [suppliers, setSuppliers] = useState([])
+  const [selectedSupplier, setSelectedSupplier] = useState(null)
   const [imageFile, setImageFile] = useState(null)
   const [preview, setPreview] = useState(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [fieldErrors, setFieldErrors] = useState({})
 
   useEffect(() => {
     if (!show) return
     setError('')
+    setFieldErrors({})
     setImageFile(null)
     setPreview(null)
     if (product) {
       const { _id, image, createdAt, updatedAt, stockState, __v, ...rest } = product
+      const supplierRef = rest.supplier
+      const supplierId = supplierRef?._id || supplierRef || ''
       setForm({
         ...empty,
         ...rest,
         category: rest.category?._id || rest.category || '',
-        supplier: rest.supplier?._id || rest.supplier || ''
+        supplier: supplierId
       })
+      setSelectedSupplier(supplierId ? { _id: supplierId, name: supplierRef?.name || 'Linked supplier' } : null)
       if (image) setPreview(image)
     } else {
       setForm(empty)
+      setSelectedSupplier(null)
     }
-    Promise.all([
-      api.get('/categories'),
-      api.get('/suppliers', { params: { limit: 100 } })
-    ]).then(([catRes, supRes]) => {
+    api.get('/categories').then((catRes) => {
       setCategories(catRes.data.data.categories)
-      setSuppliers(supRes.data.data.suppliers)
     }).catch(() => {})
   }, [show, product])
 
@@ -73,6 +76,20 @@ export default function ProductForm({ show, onClose, onSaved, product }) {
   const submit = async (e) => {
     e.preventDefault()
     setError('')
+    const nextErrors = {}
+    if (!form.name.trim()) nextErrors.name = 'Product name is required.'
+    if (!form.category) nextErrors.category = 'Select a category.'
+    if (form.buyingPrice === '' || Number(form.buyingPrice) < 0) nextErrors.buyingPrice = 'Buying price must be zero or more.'
+    if (form.sellingPrice === '' || Number(form.sellingPrice) < 0) nextErrors.sellingPrice = 'Selling price must be zero or more.'
+    if (Number(form.buyingPrice) > Number(form.sellingPrice)) nextErrors.sellingPrice = 'Selling price should not be below buying price.'
+    if (form.quantity === '' || Number(form.quantity) < 0) nextErrors.quantity = 'Initial stock cannot be negative.'
+    if (form.minStockLevel === '' || Number(form.minStockLevel) < 0) nextErrors.minStockLevel = 'Minimum stock cannot be negative.'
+    if (Object.keys(nextErrors).length) {
+      setFieldErrors(nextErrors)
+      setError('Please correct the highlighted fields.')
+      return
+    }
+    setFieldErrors({})
     setSaving(true)
     try {
       const payload = new FormData()
@@ -102,125 +119,107 @@ export default function ProductForm({ show, onClose, onSaved, product }) {
             {isEdit ? 'Edit Product' : 'Add Product'}
           </Modal.Title>
         </Modal.Header>
-        <Modal.Body>
-          {error && <Alert variant="danger" className="py-2 small">{error}</Alert>}
-          <Row className="g-3">
-            <Col md={8}>
-              <Form.Group>
-                <Form.Label>Product Name *</Form.Label>
-                <Form.Control value={form.name} onChange={set('name')} required placeholder="e.g. PVC Pipe 25mm" />
-              </Form.Group>
-            </Col>
-            <Col md={4}>
-              <Form.Group>
-                <Form.Label>SKU / Code</Form.Label>
-                <div className="d-flex gap-2">
-                  <Form.Control value={form.sku} onChange={set('sku')} placeholder="Auto-generates if empty" style={{ textTransform: 'uppercase' }} />
-                  {!isEdit && (
-                    <Button variant="outline-primary" type="button" className="flex-shrink-0" title="Generate code" onClick={() => suggestSku(form.category)}>
-                      <i className="bi bi-magic" />
-                    </Button>
-                  )}
-                </div>
-                <Form.Text muted>Leave empty and the system creates a unique code from the category (e.g. PVC-0001).</Form.Text>
-              </Form.Group>
-            </Col>
+        <Modal.Body className="bcml-product-modal-body">
+          {error && <Alert variant="danger" className="py-2 small mb-3">{error}</Alert>}
+          <Card className="bcml-form-section mb-3">
+            <Card.Header><i className="bi bi-info-circle me-2" />Product Information</Card.Header>
+            <Card.Body>
+              <Row className="g-3">
+                <Col md={8}>
+                  <Form.Group>
+                    <Form.Label>Product Name <span className="text-danger">*</span></Form.Label>
+                    <Form.Control value={form.name} onChange={set('name')} isInvalid={Boolean(fieldErrors.name)} placeholder="e.g. PVC Pipe 25mm" />
+                    <Form.Control.Feedback type="invalid">{fieldErrors.name}</Form.Control.Feedback>
+                  </Form.Group>
+                </Col>
+                <Col md={4}>
+                  <Form.Group>
+                    <Form.Label>SKU / Product Code</Form.Label>
+                    <div className="d-flex gap-2">
+                      <Form.Control value={form.sku} onChange={set('sku')} placeholder="Auto-generated" style={{ textTransform: 'uppercase' }} />
+                      {!isEdit && <Button variant="outline-primary" type="button" title="Generate unique SKU" onClick={() => suggestSku(form.category)}><i className="bi bi-magic" /></Button>}
+                    </div>
+                    <Form.Text muted>Unique code; leave empty to generate.</Form.Text>
+                  </Form.Group>
+                </Col>
+                <Col md={4}>
+                  <Form.Group>
+                    <Form.Label>Category <span className="text-danger">*</span></Form.Label>
+                    <Form.Select value={form.category} onChange={onCategoryChange} isInvalid={Boolean(fieldErrors.category)}>
+                      <option value="">Select category</option>
+                      {categories.map((c) => <option key={c._id} value={c._id}>{c.parent ? `${c.parent.name} → ${c.name}` : c.name}</option>)}
+                    </Form.Select>
+                    <Form.Control.Feedback type="invalid">{fieldErrors.category}</Form.Control.Feedback>
+                  </Form.Group>
+                </Col>
+                <Col md={4}>
+                  <Form.Group><Form.Label>Brand</Form.Label><Form.Control value={form.brand} onChange={set('brand')} placeholder="Optional brand" /></Form.Group>
+                </Col>
+                <Col md={4}>
+                  <Form.Group><Form.Label>Barcode</Form.Label><Form.Control value={form.barcode} onChange={set('barcode')} placeholder="Scan or enter" /></Form.Group>
+                </Col>
+                <Col md={8}>
+                  <Form.Group><Form.Label>Description</Form.Label><Form.Control as="textarea" rows={3} value={form.description} onChange={set('description')} placeholder="Optional product details" /></Form.Group>
+                </Col>
+                <Col md={4}>
+                  <Form.Group>
+                    <Form.Label>Product Image</Form.Label>
+                    <div className="bcml-image-upload">
+                      {preview && <img src={preview} alt="Product preview" />}
+                      <Form.Control type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={pickImage} />
+                    </div>
+                  </Form.Group>
+                </Col>
+              </Row>
+            </Card.Body>
+          </Card>
 
-            <Col md={4}>
-              <Form.Group>
-                <Form.Label>Category *</Form.Label>
-                <Form.Select value={form.category} onChange={onCategoryChange} required>
-                  <option value="">-- Select --</option>
-                  {categories.map((c) => (
-                    <option key={c._id} value={c._id}>
-                      {c.parent ? `${c.parent.name} → ${c.name}` : c.name}
-                    </option>
-                  ))}
-                </Form.Select>
-              </Form.Group>
-            </Col>
-            <Col md={4}>
-              <Form.Group>
-                <Form.Label>Brand</Form.Label>
-                <Form.Control value={form.brand} onChange={set('brand')} placeholder="e.g. Nile, Tuff" />
-              </Form.Group>
-            </Col>
-            <Col md={4}>
-              <Form.Group>
-                <Form.Label>Barcode</Form.Label>
-                <Form.Control value={form.barcode} onChange={set('barcode')} placeholder="Scan or type..." />
-              </Form.Group>
-            </Col>
+          <Card className="bcml-form-section mb-3">
+            <Card.Header><i className="bi bi-currency-dollar me-2" />Pricing Information <Badge bg="" className="badge-soft-primary ms-2">RWF</Badge></Card.Header>
+            <Card.Body>
+              <Row className="g-3">
+                <Col md={4}>
+                  <Form.Group><Form.Label>Buying Price <span className="text-danger">*</span></Form.Label><Form.Control type="number" min="0" step="0.01" value={form.buyingPrice} onChange={set('buyingPrice')} isInvalid={Boolean(fieldErrors.buyingPrice)} /><Form.Control.Feedback type="invalid">{fieldErrors.buyingPrice}</Form.Control.Feedback></Form.Group>
+                </Col>
+                <Col md={4}>
+                  <Form.Group><Form.Label>Selling Price <span className="text-danger">*</span></Form.Label><Form.Control type="number" min="0" step="0.01" value={form.sellingPrice} onChange={set('sellingPrice')} isInvalid={Boolean(fieldErrors.sellingPrice)} /><Form.Control.Feedback type="invalid">{fieldErrors.sellingPrice}</Form.Control.Feedback></Form.Group>
+                </Col>
+                <Col md={4}>
+                  <Form.Group><Form.Label>Currency</Form.Label><Form.Control value="RWF" disabled /></Form.Group>
+                </Col>
+              </Row>
+            </Card.Body>
+          </Card>
 
-            <Col md={3}>
-              <Form.Group>
-                <Form.Label>Unit *</Form.Label>
-                <Form.Select value={form.unit} onChange={set('unit')}>
-                  {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
-                </Form.Select>
-              </Form.Group>
-            </Col>
-            <Col md={3}>
-              <Form.Group>
-                <Form.Label>Buying Price *</Form.Label>
-                <Form.Control type="number" min="0" step="0.01" value={form.buyingPrice} onChange={set('buyingPrice')} required />
-              </Form.Group>
-            </Col>
-            <Col md={3}>
-              <Form.Group>
-                <Form.Label>Selling Price *</Form.Label>
-                <Form.Control type="number" min="0" step="0.01" value={form.sellingPrice} onChange={set('sellingPrice')} required />
-              </Form.Group>
-            </Col>
-            <Col md={3}>
-              <Form.Group>
-                <Form.Label>Min Stock Level</Form.Label>
-                <Form.Control type="number" min="0" value={form.minStockLevel} onChange={set('minStockLevel')} />
-              </Form.Group>
-            </Col>
-
-            {!isEdit && (
-              <Col md={3}>
-                <Form.Group>
-                  <Form.Label>Opening Quantity</Form.Label>
-                  <Form.Control type="number" min="0" value={form.quantity} onChange={set('quantity')} />
-                  <Form.Text muted>Recorded as an opening-stock transaction.</Form.Text>
-                </Form.Group>
-              </Col>
-            )}
-            <Col md={isEdit ? 6 : 5}>
-              <Form.Group>
-                <Form.Label>Supplier</Form.Label>
-                <Form.Select value={form.supplier} onChange={set('supplier')}>
-                  <option value="">-- None --</option>
-                  {suppliers.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
-                </Form.Select>
-              </Form.Group>
-            </Col>
-            <Col md={4}>
-              <Form.Group>
-                <Form.Label>Storage Location</Form.Label>
-                <Form.Control value={form.location} onChange={set('location')} placeholder="e.g. Shelf A2" />
-              </Form.Group>
-            </Col>
-
-            <Col md={12}>
-              <Form.Group>
-                <Form.Label>Description</Form.Label>
-                <Form.Control as="textarea" rows={2} value={form.description} onChange={set('description')} />
-              </Form.Group>
-            </Col>
-
-            <Col md={12}>
-              <Form.Group>
-                <Form.Label>Product Image</Form.Label>
-                <div className="d-flex align-items-center gap-3">
-                  {preview && <img src={preview} alt="preview" className="border rounded" style={{ width: 64, height: 64, objectFit: 'contain', background: '#f6f8fa' }} />}
-                  <Form.Control type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={pickImage} style={{ maxWidth: 320 }} />
-                </div>
-              </Form.Group>
-            </Col>
-          </Row>
+          <Card className="bcml-form-section">
+            <Card.Header><i className="bi bi-boxes me-2" />Initial Stock</Card.Header>
+            <Card.Body>
+              <Row className="g-3">
+                {!isEdit && <Col md={3}><Form.Group><Form.Label>Opening Quantity</Form.Label><Form.Control type="number" min="0" value={form.quantity} onChange={set('quantity')} isInvalid={Boolean(fieldErrors.quantity)} /><Form.Control.Feedback type="invalid">{fieldErrors.quantity}</Form.Control.Feedback></Form.Group></Col>}
+                <Col md={3}><Form.Group><Form.Label>Minimum Stock Level</Form.Label><Form.Control type="number" min="0" value={form.minStockLevel} onChange={set('minStockLevel')} isInvalid={Boolean(fieldErrors.minStockLevel)} /><Form.Control.Feedback type="invalid">{fieldErrors.minStockLevel}</Form.Control.Feedback></Form.Group></Col>
+                <Col md={3}><Form.Group><Form.Label>Unit of Measurement <span className="text-danger">*</span></Form.Label><Form.Select value={form.unit} onChange={set('unit')}>{UNITS.map((u) => <option key={u} value={u}>{u}</option>)}</Form.Select></Form.Group></Col>
+                <Col md={isEdit ? 6 : 3}>
+                  <Form.Group>
+                    <Form.Label>Supplier</Form.Label>
+                    <SupplierSearchSelect
+                      value={selectedSupplier}
+                      onSelect={(supplier) => {
+                        setSelectedSupplier(supplier)
+                        setForm((f) => ({ ...f, supplier: supplier._id }))
+                      }}
+                      onClear={() => {
+                        setSelectedSupplier(null)
+                        setForm((f) => ({ ...f, supplier: '' }))
+                      }}
+                      placeholder="Search supplier by name or phone..."
+                      size="sm"
+                    />
+                  </Form.Group>
+                </Col>
+                <Col md={12}><Form.Group><Form.Label>Storage Location</Form.Label><Form.Control value={form.location} onChange={set('location')} placeholder="e.g. Warehouse A, Shelf 2" /></Form.Group></Col>
+              </Row>
+            </Card.Body>
+          </Card>
         </Modal.Body>
         <Modal.Footer>
           <Button variant="light" onClick={onClose} disabled={saving}>Cancel</Button>

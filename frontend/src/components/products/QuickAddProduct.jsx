@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Modal, Form, Row, Col, Button, Alert, InputGroup } from 'react-bootstrap'
 import api, { getError } from '../../api/client'
+import SupplierSearchSelect from '../common/SupplierSearchSelect'
 
 const UNITS = ['piece', 'meter', 'box', 'bag', 'packet', 'roll', 'liter', 'kg', 'carton']
 
 export default function QuickAddProduct({ show, onClose, onCreated }) {
   const [categories, setCategories] = useState([])
-  const [suppliers, setSuppliers] = useState([])
+  const [selectedSupplier, setSelectedSupplier] = useState(null)
   const [form, setForm] = useState({
     name: '', sku: '', category: '', brand: '', unit: 'piece',
     buyingPrice: '', sellingPrice: '', quantity: 0, minStockLevel: 5, supplier: ''
@@ -17,17 +18,14 @@ export default function QuickAddProduct({ show, onClose, onCreated }) {
   useEffect(() => {
     if (!show) return
     setError('')
+    setSelectedSupplier(null)
     setForm((f) => ({
       ...f,
       name: '', sku: '', category: '', brand: '', unit: 'piece',
       buyingPrice: '', sellingPrice: '', quantity: 0, minStockLevel: 5, supplier: ''
     }))
-    Promise.all([
-      api.get('/categories'),
-      api.get('/suppliers', { params: { limit: 100 } })
-    ]).then(([catRes, supRes]) => {
+    api.get('/categories').then((catRes) => {
       setCategories(catRes.data.data.categories)
-      setSuppliers(supRes.data.data.suppliers)
     }).catch(() => {})
   }, [show])
 
@@ -155,10 +153,19 @@ export default function QuickAddProduct({ show, onClose, onCreated }) {
             <Col md={6}>
               <Form.Group>
                 <Form.Label>Supplier</Form.Label>
-                <Form.Select value={form.supplier} onChange={(e) => set('supplier', e.target.value)}>
-                  <option value="">-- None --</option>
-                  {suppliers.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
-                </Form.Select>
+                <SupplierSearchSelect
+                  value={selectedSupplier}
+                  onSelect={(supplier) => {
+                    setSelectedSupplier(supplier)
+                    set('supplier', supplier._id)
+                  }}
+                  onClear={() => {
+                    setSelectedSupplier(null)
+                    set('supplier', '')
+                  }}
+                  placeholder="Search supplier by name or phone..."
+                />
+                <Form.Text muted>Optional. Start typing to link an existing supplier.</Form.Text>
               </Form.Group>
             </Col>
           </Row>

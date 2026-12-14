@@ -13,6 +13,10 @@ const paymentSchema = new mongoose.Schema(
     loan: { type: mongoose.Schema.Types.ObjectId, ref: 'Loan' },
     loanItemIndex: { type: Number },
     loanItemName: { type: String },
+    // Effective date the money was received (may be back-dated by an admin).
+    paymentDate: { type: Date, default: Date.now, index: true },
+    // Client-supplied key used to make repayment submissions idempotent.
+    idempotencyKey: { type: String, trim: true, unique: true, sparse: true },
     customer: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', required: true },
     customerName: { type: String },
     receivedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },

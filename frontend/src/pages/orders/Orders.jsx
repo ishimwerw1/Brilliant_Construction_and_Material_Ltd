@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Card, Form, Button, Modal, Row, Col, InputGroup, Alert, ListGroup } from 'react-bootstrap'
+import { Card, Form, Button, Modal, Row, Col, InputGroup, Alert } from 'react-bootstrap'
 import { useNavigate } from 'react-router-dom'
 import api, { getError } from '../../api/client'
 import DataTable from '../../components/common/DataTable'
 import StatusBadge from '../../components/common/StatusBadge'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
 import QuickAddProduct from '../../components/products/QuickAddProduct'
+import CustomerSearchSelect from '../../components/common/CustomerSearchSelect'
+import ProductSearchSelect from '../../components/common/ProductSearchSelect'
 import { formatMoney } from '../../context/LanguageContext'
 import { useAuth } from '../../context/AuthContext'
 
@@ -285,42 +287,12 @@ export default function Orders() {
 /* ---------------- New Order modal ---------------- */
 
 function NewOrderModal({ show, onHide, saving, setSaving, onCreated }) {
-  const [products, setProducts] = useState([])
-  const [customerQuery, setCustomerQuery] = useState('')
-  const [customerResults, setCustomerResults] = useState([])
   const [customer, setCustomer] = useState(null)
   const [lines, setLines] = useState([])
-  const [productSearch, setProductSearch] = useState('')
   const [showQuickAdd, setShowQuickAdd] = useState(false)
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('')
   const [notes, setNotes] = useState('')
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (!show) return
-    api.get('/products', { params: { limit: 200, status: 'ACTIVE' } })
-      .then((r) => setProducts(r.data.data.products))
-      .catch((e) => setError(getError(e)))
-  }, [show])
-
-  const filteredProducts = useMemo(() => {
-    const q = productSearch.trim().toLowerCase()
-    if (!q) return products
-    return products.filter((p) =>
-      p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q)
-    )
-  }, [products, productSearch])
-
-  useEffect(() => {
-    if (!customerQuery.trim() || customerQuery.length < 2) { setCustomerResults([]); return }
-    const t = setTimeout(async () => {
-      try {
-        const { data } = await api.get('/customers', { params: { search: customerQuery.trim(), limit: 8 } })
-        setCustomerResults(data.data.customers)
-      } catch { /* silent */ }
-    }, 300)
-    return () => clearTimeout(t)
-  }, [customerQuery])
 
   const totals = useMemo(() => {
     const total = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0)
@@ -328,20 +300,25 @@ function NewOrderModal({ show, onHide, saving, setSaving, onCreated }) {
     return { total, cost, profit: total - cost }
   }, [lines])
 
-  const addLine = () => setLines((prev) => [...prev, { product: '', productName: '', quantity: 1, unitPrice: '', costPrice: '' }])
+  const addLine = () => setLines((prev) => [...prev, { product: '', productName: '', sku: '', quantity: 1, unitPrice: '', costPrice: '' }])
 
-  const pickProduct = (idx, pid) => {
-    const p = products.find((x) => x._id === pid)
+  const pickProduct = (idx, product) => {
     setLines((prev) => prev.map((l, i) => i === idx
-      ? { ...l, product: pid, productName: p?.name || '', sku: p?.sku || '', quantity: 1, unitPrice: p?.sellingPrice || '', costPrice: Number(p?.buyingPrice) || 0 }
+      ? {
+          ...l,
+          product: product?._id || '',
+          productName: product?.name || '',
+          sku: product?.sku || '',
+          quantity: product ? 1 : l.quantity,
+          unitPrice: product ? product.sellingPrice : '',
+          costPrice: product ? Number(product.buyingPrice) || 0 : ''
+        }
       : l))
   }
 
   const updateLine = (idx, patch) => setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)))
 
   const handleQuickCreated = (p) => {
-    setProducts((prev) => [p, ...prev])
-    setProductSearch('')
     setShowQuickAdd(false)
     setLines((prev) => [...prev, {
       product: p._id, productName: p.name, sku: p.sku || '', quantity: 1,
@@ -366,7 +343,7 @@ function NewOrderModal({ show, onHide, saving, setSaving, onCreated }) {
         expectedDeliveryDate: expectedDeliveryDate || undefined,
         notes: notes || undefined
       })
-      setCustomer(null); setCustomerQuery(''); setLines([]); setProductSearch(''); setExpectedDeliveryDate(''); setNotes('')
+      setCustomer(null); setLines([]); setExpectedDeliveryDate(''); setNotes('')
       onCreated()
     } catch (err) {
       setError(getError(err))
@@ -385,36 +362,17 @@ function NewOrderModal({ show, onHide, saving, setSaving, onCreated }) {
 {error && <Alert variant="danger" dismissible onClose={() => setError('')} className="py-2 small">{error}</Alert>}
 
         <Form.Label className="small fw-semibold">1. Customer *</Form.Label>
-        {customer ? (
-          <div className="d-flex justify-content-between align-items-center border rounded p-2 bg-light mb-3">
-            <span className="small"><strong>{customer.name}</strong> <span className="text-muted">{customer.phone}</span></span>
-            <Button size="sm" variant="link" onClick={() => { setCustomer(null); setCustomerQuery('') }}>change</Button>
-          </div>
-        ) : (
-          <div className="position-relative mb-3">
-            <InputGroup>
-              <InputGroup.Text><i className="bi bi-person-search" /></InputGroup.Text>
-              <Form.Control placeholder="Search customer by name or phone..." value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} />
-            </InputGroup>
-            {customerResults.length > 0 && (
-              <ListGroup className="position-absolute w-100 shadow-sm" style={{ zIndex: 10 }}>
-                {customerResults.map((c) => (
-                  <ListGroup.Item action key={c._id} onClick={() => { setCustomer(c); setCustomerQuery(c.name); setCustomerResults([]) }}>
-                    <span className="small"><i className="bi bi-person me-1" />{c.name}</span>
-                    <span className="text-muted ms-2 small">{c.phone}</span>
-                  </ListGroup.Item>
-                ))}
-              </ListGroup>
-            )}
-          </div>
-        )}
+        <div className="mb-3">
+          <CustomerSearchSelect
+            value={customer}
+            onSelect={setCustomer}
+            onClear={() => setCustomer(null)}
+            placeholder="Search customer by name or phone..."
+          />
+        </div>
 
         <Form.Label className="small fw-semibold">2. Products (you can adjust prices/costs per line)</Form.Label>
-        <div className="d-flex gap-2 mb-2">
-          <InputGroup size="sm">
-            <InputGroup.Text><i className="bi bi-search" /></InputGroup.Text>
-            <Form.Control placeholder="Search products by name, SKU or barcode..." value={productSearch} onChange={(e) => setProductSearch(e.target.value)} />
-          </InputGroup>
+        <div className="d-flex gap-2 mb-2 justify-content-end">
           <Button size="sm" variant="outline-primary" className="text-nowrap flex-shrink-0" onClick={() => setShowQuickAdd(true)} title="Create a new product on the spot">
             <i className="bi bi-plus-lg me-1" />Add Product
           </Button>
@@ -422,10 +380,15 @@ function NewOrderModal({ show, onHide, saving, setSaving, onCreated }) {
         {lines.map((l, idx) => (
           <Row key={idx} className="g-2 mb-2 align-items-end">
             <Col sm={5}>
-              <Form.Select size="sm" value={l.product} onChange={(e) => pickProduct(idx, e.target.value)}>
-                <option value="">{filteredProducts.length === 0 && productSearch ? 'No products found' : 'Select product...'}</option>
-                {filteredProducts.map((p) => <option key={p._id} value={p._id}>{p.name} ({p.sku})</option>)}
-              </Form.Select>
+              <ProductSearchSelect
+                size="sm"
+                value={l.product ? { _id: l.product, name: l.productName, sku: l.sku } : null}
+                onSelect={(product) => pickProduct(idx, product)}
+                onClear={() => updateLine(idx, { product: '', productName: '', sku: '', unitPrice: '', costPrice: '' })}
+                placeholder="Search product by name, SKU or barcode..."
+                priceField="sellingPrice"
+                priceLabel="Sell"
+              />
             </Col>
             <Col sm={1}>
               <Form.Control size="sm" type="number" min="1" value={l.quantity} onChange={(e) => updateLine(idx, { quantity: e.target.value })} title="Quantity" />

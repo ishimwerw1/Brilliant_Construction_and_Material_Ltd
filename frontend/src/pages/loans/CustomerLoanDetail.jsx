@@ -1,15 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Card, Row, Col, Table, Button, Alert, Modal, Form, Badge } from 'react-bootstrap'
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
+import { Alert, Badge, Button, Card, Col, Form, Modal, Row, Table } from 'react-bootstrap'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import api, { getError } from '../../api/client'
 import Loading from '../../components/common/Loading'
+import MoreMenu from '../../components/common/MoreMenu'
 import StatusBadge from '../../components/common/StatusBadge'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
-import LoanItemActions from '../../components/loans/LoanItemActions'
+import ProductPaymentModal from '../../components/loans/ProductPaymentModal'
+import ProductHistoryModal from '../../components/loans/ProductHistoryModal'
 import { formatMoney } from '../../context/LanguageContext'
 import { useAuth } from '../../context/AuthContext'
+import { EPS, formatDate, formatDateTime, todayString } from '../../utils/loanUtils'
 
-const OPEN_STATUSES = ['ACTIVE', 'PARTIALLY_PAID', 'OVERDUE']
+const FILTERS = [
+  { key: 'ALL', label: 'All Products', color: 'primary' },
+  { key: 'PAID', label: 'Paid', color: 'success' },
+  { key: 'UNPAID', label: 'Unpaid / Partial', color: 'danger' }
+]
 
 export default function CustomerLoanDetail() {
   const { customerId } = useParams()
@@ -20,22 +27,19 @@ export default function CustomerLoanDetail() {
   const [error, setError] = useState('')
   const [successMsg, setSuccessMsg] = useState('')
 
+  // Whole-customer payment
   const [showPay, setShowPay] = useState(false)
-  const [payForm, setPayForm] = useState({ amount: '', method: 'CASH', reference: '', notes: '' })
+  const [payForm, setPayForm] = useState({ amount: '', method: 'CASH', reference: '', notes: '', paymentDate: todayString() })
   const [savingPay, setSavingPay] = useState(false)
   const [payError, setPayError] = useState('')
 
-  // Per-item actions
-  const [itemPayTarget, setItemPayTarget] = useState(null)
-  const [itemPayForm, setItemPayForm] = useState({ amount: '', method: 'CASH', reference: '', notes: '' })
-  const [savingItemPay, setSavingItemPay] = useState(false)
-  const [itemPayError, setItemPayError] = useState('')
-
+  // Per-product actions
+  const [payTarget, setPayTarget] = useState(null)
+  const [historyTarget, setHistoryTarget] = useState(null)
   const [editTarget, setEditTarget] = useState(null)
   const [editForm, setEditForm] = useState({ quantity: '', unitPrice: '' })
   const [savingEdit, setSavingEdit] = useState(false)
   const [editError, setEditError] = useState('')
-
   const [returnTarget, setReturnTarget] = useState(null)
   const [returnReason, setReturnReason] = useState('Product returned')
   const [savingReturn, setSavingReturn] = useState(false)
@@ -57,65 +61,39 @@ export default function CustomerLoanDetail() {
     }
   }, [searchParams])
 
-  // Build flat item list from all loans
-  const allItems = useMemo(() => {
-    if (!data) return []
-    const out = []
-    ;(data.loans || []).forEach((loan) => {
-      (loan.items || []).forEach((item, idx) => {
-        const itemTotal = Number(item.totalAmount) || (Number(item.quantity) * Number(item.unitPrice))
-        out.push({ loan, item, itemIndex: idx, itemTotal })
-      })
-    })
-    return out
-  }, [data])
+  const debts = useMemo(() => data?.debts || [], [data])
+  const summary = data?.summary || {}
+  const payments = data?.payments || []
+  const unallocated = data?.unallocatedPayments || []
 
-  const displayedItems = useMemo(() => {
-    if (itemFilter === 'ALL') return allItems
-    if (itemFilter === 'PAID') return allItems.filter((r) => r.item.status === 'PAID')
-    if (itemFilter === 'UNPAID') return allItems.filter((r) => r.item.status !== 'PAID')
-    return allItems
-  }, [allItems, itemFilter])
+  const displayedDebts = useMemo(() => {
+    if (itemFilter === 'PAID') return debts.filter((d) => d.status === 'PAID' || Number(d.outstandingBalance) <= EPS)
+    if (itemFilter === 'UNPAID') return debts.filter((d) => d.status !== 'PAID' && Number(d.outstandingBalance) > EPS)
+    return debts
+  }, [debts, itemFilter])
 
-  const paidItems = useMemo(() => allItems.filter((r) => r.item.status === 'PAID'), [allItems])
-  const unpaidItems = useMemo(() => allItems.filter((r) => r.item.status !== 'PAID'), [allItems])
-  const totalUnpaidDebt = useMemo(() => unpaidItems.reduce((s, r) => s + (Number(r.item.outstandingBalance) || 0), 0), [unpaidItems])
+  const counts = useMemo(() => ({
+    all: debts.length,
+    paid: debts.filter((d) => d.status === 'PAID' || Number(d.outstandingBalance) <= EPS).length,
+    unpaid: debts.filter((d) => d.status !== 'PAID' && Number(d.outstandingBalance) > EPS).length
+  }), [debts])
 
-  const openLoans = useMemo(
-    () => (data?.loans || []).filter((l) => OPEN_STATUSES.includes(l.status))
-      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)),
-    [data]
-  )
-  const openTotal = openLoans.reduce((s, l) => s + Number(l.outstandingBalance || 0), 0)
-  const canRepay = hasPermission('payments.create') || hasPermission('loans.update')
-
+  const openTotal = Number(summary.outstandingBalance) || 0
   const amount = Number(payForm.amount || 0)
-
-  const preview = useMemo(() => {
-    if (!openLoans.length || amount <= 0) return null
-    let remaining = amount
-    const rows = []
-    for (const l of openLoans) {
-      if (remaining <= 0.001) break
-      const due = Number(l.outstandingBalance)
-      const applied = Math.min(remaining, due)
-      remaining = Math.max(0, remaining - applied)
-      rows.push({ loan: l, applied, remainingAfter: Math.max(0, due - applied) })
-    }
-    return { rows, leftover: remaining }
-  }, [openLoans, amount])
-
-  const isFullyPaid = Boolean(openTotal > 0 && amount > 0 && amount >= openTotal - 0.001)
+  const isFullyPaid = openTotal > 0 && amount > 0 && amount >= openTotal - EPS
+  const canRepay = hasPermission('payments.create') || hasPermission('loans.update')
+  const canEdit = hasPermission('loans.update')
+  const canRemove = hasPermission('loans.cancel')
 
   const startPay = () => {
     setPayError('')
-    setPayForm({ amount: String(openTotal || 0), method: 'CASH', reference: '', notes: '' })
+    setPayForm({ amount: String(openTotal || 0), method: 'CASH', reference: '', notes: '', paymentDate: todayString() })
     setShowPay(true)
   }
 
   const recordPayment = async () => {
     if (!amount || amount <= 0) return setPayError('Enter a valid amount.')
-    if (amount > openTotal) return setPayError(`Amount cannot exceed the total outstanding balance of ${formatMoney(openTotal)}.`)
+    if (amount > openTotal + EPS) return setPayError(`Amount cannot exceed the total outstanding balance of ${formatMoney(openTotal)}.`)
     setSavingPay(true)
     setPayError('')
     try {
@@ -123,9 +101,10 @@ export default function CustomerLoanDetail() {
         amount,
         method: payForm.method,
         reference: payForm.reference || undefined,
-        notes: payForm.notes || undefined
+        notes: payForm.notes || undefined,
+        paymentDate: payForm.paymentDate || undefined
       })
-      const paidCount = res.data.loans.length
+      const paidCount = (res.data.loans || []).length
       const rem = Number(res.data.customerOutstanding)
       setShowPay(false)
       setSuccessMsg(
@@ -140,41 +119,18 @@ export default function CustomerLoanDetail() {
     }
   }
 
-  // Per-item payment
-  const startItemPay = (loan, item, itemIndex) => {
-    setItemPayTarget({ loan, item, itemIndex })
-    setItemPayForm({ amount: String(Number(item.outstandingBalance) || 0), method: 'CASH', reference: '', notes: '' })
-    setItemPayError('')
+  const openProductPay = (debt) => {
+    setPayTarget({ ...debt, customerName: data?.customer?.name, customerPhone: data?.customer?.phone })
   }
 
-  const doItemPay = async () => {
-    if (!itemPayTarget) return
-    const amt = Number(itemPayForm.amount || 0)
-    if (!amt || amt <= 0) return setItemPayError('Enter a valid amount.')
-    if (amt > Number(itemPayTarget.item.outstandingBalance) + 0.001) {
-      return setItemPayError(`Amount cannot exceed ${formatMoney(itemPayTarget.item.outstandingBalance)}.`)
-    }
-    setSavingItemPay(true)
-    setItemPayError('')
-    try {
-      await api.post(
-        `/loans/${itemPayTarget.loan._id}/items/${itemPayTarget.itemIndex}/pay`,
-        { amount: amt, method: itemPayForm.method, reference: itemPayForm.reference || undefined, notes: itemPayForm.notes || undefined }
-      )
-      setSuccessMsg(`Payment of ${formatMoney(amt)} recorded for "${itemPayTarget.item.productName}".`)
-      setItemPayTarget(null)
-      load()
-    } catch (err) {
-      setItemPayError(getError(err))
-    } finally {
-      setSavingItemPay(false)
-    }
+  const openProductHistory = (debt) => {
+    setHistoryTarget({ ...debt, customerName: data?.customer?.name, customerPhone: data?.customer?.phone })
   }
 
-  // Per-item edit
-  const startEdit = (loan, item, itemIndex) => {
-    setEditTarget({ loan, item, itemIndex })
-    setEditForm({ quantity: String(item.quantity), unitPrice: String(item.unitPrice) })
+  // Per-product edit
+  const startEdit = (debt) => {
+    setEditTarget(debt)
+    setEditForm({ quantity: String(debt.quantity), unitPrice: String(debt.unitPrice) })
     setEditError('')
   }
 
@@ -187,8 +143,8 @@ export default function CustomerLoanDetail() {
     setSavingEdit(true)
     setEditError('')
     try {
-      await api.put(`/loans/${editTarget.loan._id}/items/${editTarget.itemIndex}`, { quantity: qty, unitPrice: price })
-      setSuccessMsg(`"${editTarget.item.productName}" updated.`)
+      await api.put(`/loans/${editTarget.loanId}/items/${editTarget.itemIndex}`, { quantity: qty, unitPrice: price })
+      setSuccessMsg(`"${editTarget.productName}" updated.`)
       setEditTarget(null)
       load()
     } catch (err) {
@@ -198,9 +154,9 @@ export default function CustomerLoanDetail() {
     }
   }
 
-  // Per-item return
-  const startReturn = (loan, item, itemIndex) => {
-    setReturnTarget({ loan, item, itemIndex })
+  // Per-product return
+  const startReturn = (debt) => {
+    setReturnTarget(debt)
     setReturnReason('Product returned')
   }
 
@@ -208,8 +164,8 @@ export default function CustomerLoanDetail() {
     if (!returnTarget) return
     setSavingReturn(true)
     try {
-      await api.post(`/loans/${returnTarget.loan._id}/items/${returnTarget.itemIndex}/remove`, { reason: returnReason || 'Product returned' })
-      setSuccessMsg(`"${returnTarget.item.productName}" returned.`)
+      await api.post(`/loans/${returnTarget.loanId}/items/${returnTarget.itemIndex}/remove`, { reason: returnReason || 'Product returned' })
+      setSuccessMsg(`"${returnTarget.productName}" returned.`)
       setReturnTarget(null)
       load()
     } catch (err) {
@@ -222,9 +178,8 @@ export default function CustomerLoanDetail() {
   if (!data && !error) return <Loading full />
 
   const customer = data?.customer || {}
-  const totals = data?.totals || { loanCount: 0, totalAmount: 0, amountPaid: 0, outstandingBalance: 0 }
   const customerIdShort = customerId && String(customerId).slice(-6).toUpperCase()
-  const print = () => window.print()
+  const overallStatus = summary.overallStatus || (Number(summary.outstandingBalance) > EPS ? 'PARTIALLY_PAID' : 'PAID')
 
   return (
     <div>
@@ -233,112 +188,130 @@ export default function CustomerLoanDetail() {
 
       <div className="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2 no-print">
         <h4 className="fw-bold mb-0" style={{ color: '#0d3b66' }}>
-          <i className="bi bi-person-lines-fill me-2" />Customer Loan History
+          <i className="bi bi-person-lines-fill me-2" />Customer Loan Statement
         </h4>
-        <div className="d-flex gap-2">
-          <Button variant="light" className="border" onClick={() => navigate('/loans')}><i className="bi bi-arrow-left me-1" />Back</Button>
-          {canRepay && openLoans.length > 0 && (
-            <Button variant="success" onClick={startPay}><i className="bi bi-cash-stack me-1" />Record Payment</Button>
+        <div className="d-flex gap-2 flex-wrap">
+          <Button variant="light" className="border" onClick={() => navigate('/loans/all')}><i className="bi bi-arrow-left me-1" />Back</Button>
+          {canRepay && openTotal > EPS && (
+            <Button variant="success" onClick={startPay}><i className="bi bi-cash-stack me-1" />Record Customer Payment</Button>
           )}
-          <Button variant="primary" onClick={print}><i className="bi bi-printer me-1" />Print Statement</Button>
+          <Button variant="primary" onClick={() => window.print()}><i className="bi bi-printer me-1" />Print Statement</Button>
         </div>
       </div>
 
+      {unallocated.length > 0 && (
+        <Alert variant="warning" className="py-2 small">
+          <i className="bi bi-exclamation-triangle me-1" />
+          <strong>{unallocated.length} legacy payment(s)</strong> could not be matched to a specific product because the original loan
+          had multiple products. They are preserved in full and shown below, but should be reconciled manually.
+        </Alert>
+      )}
+
       {data && (
         <div className="invoice-sheet shadow-sm">
-          {/* Company header */}
           <div className="text-center border-bottom pb-3 mb-4">
-            <h4 className="fw-bold mb-1" style={{ color: '#0d3b66' }}>BRILLIANT CONSTRUCTION AND MATERIAL LTD</h4>
+            <h4 className="fw-bold mb-1" style={{ color: '#0d3b66' }}>INVENTORY MANAGEMENT SYSTEM</h4>
             <div className="small text-muted">Customer Loan Statement — {new Date().toLocaleDateString()}</div>
           </div>
 
-          {/* Customer info */}
           <Row className="g-2 mb-3">
             <Col md={6}>
-              <div className="small"><strong>Customer:</strong> {customer.name || '-'}</div>
-              <div className="small"><strong>Phone:</strong> {customer.phone || '-'}</div>
+              <div className="small"><strong>Customer:</strong> {customer.name || '—'}</div>
+              <div className="small"><strong>Phone:</strong> {customer.phone || '—'}</div>
               <div className="small"><strong>Customer ID:</strong> <code>{customerIdShort}</code></div>
             </Col>
             <Col md={6} className="text-md-end">
-              <div className="small"><strong>Total Loans:</strong> {totals.loanCount}</div>
-              <div className="small"><strong>Products:</strong> {allItems.length} ({paidItems.length} paid, {unpaidItems.length} unpaid)</div>
+              <div className="small"><strong>Loans:</strong> {summary.loanCount || 0}</div>
+              <div className="small"><strong>Products:</strong> {counts.all} ({counts.paid} paid, {counts.unpaid} open)</div>
+              <div className="small"><strong>Last Borrowing:</strong> {formatDate(summary.lastBorrowingDate)}</div>
             </Col>
           </Row>
 
-          {/* Summary cards */}
           <Row className="g-3 mb-4">
-            <Col xs={6} md={3}><Card body className="p-2 text-center"><div className="text-muted small">Total Borrowed</div><div className="fw-bold">{formatMoney(totals.totalAmount)}</div></Card></Col>
-            <Col xs={6} md={3}><Card body className="p-2 text-center"><div className="text-muted small">Total Paid</div><div className="fw-bold text-success">{formatMoney(totals.amountPaid)}</div></Card></Col>
-            <Col xs={6} md={3}><Card body className="p-2 text-center"><div className="text-muted small">Remaining</div><div className={`fw-bold ${totals.outstandingBalance > 0 ? 'text-danger' : 'text-success'}`}>{formatMoney(totals.outstandingBalance)}</div></Card></Col>
+            <Col xs={6} md={3}><Card body className="p-2 text-center h-100"><div className="text-muted small">Total Borrowed</div><div className="fw-bold">{formatMoney(summary.totalOriginalDebt)}</div></Card></Col>
+            <Col xs={6} md={3}><Card body className="p-2 text-center h-100"><div className="text-muted small">Total Paid</div><div className="fw-bold text-success">{formatMoney(summary.totalPaid)}</div></Card></Col>
+            <Col xs={6} md={3}><Card body className="p-2 text-center h-100"><div className="text-muted small">Remaining</div><div className={`fw-bold ${openTotal > EPS ? 'text-danger' : 'text-success'}`}>{formatMoney(summary.outstandingBalance)}</div></Card></Col>
             <Col xs={6} md={3}>
-              <Card body className="p-2 text-center">
+              <Card body className="p-2 text-center h-100">
                 <div className="text-muted small">Overall Status</div>
-                <div className="fw-bold">
-                  {totals.outstandingBalance <= 0.001 ? <span className="text-success">PAID</span> : totals.amountPaid > 0 ? <span className="text-warning">PARTIALLY PAID</span> : <span className="text-danger">ACTIVE</span>}
-                </div>
+                <div className="fw-bold"><StatusBadge value={overallStatus} /></div>
               </Card>
             </Col>
           </Row>
 
-          {/* Product filter buttons */}
-          <div className="d-flex gap-2 mb-2 no-print">
-            {[
-              { key: 'ALL', label: 'All Products', count: allItems.length, color: 'primary' },
-              { key: 'PAID', label: 'Paid', count: paidItems.length, color: 'success' },
-              { key: 'UNPAID', label: 'Unpaid / Partial', count: unpaidItems.length, color: 'danger' }
-            ].map((f) => (
-              <Button key={f.key} size="sm"
+          <div className="d-flex gap-2 mb-2 no-print flex-wrap">
+            {FILTERS.map((f) => (
+              <Button
+                key={f.key}
+                size="sm"
                 variant={itemFilter === f.key ? f.color : 'outline-secondary'}
                 onClick={() => setItemFilter(f.key)}
               >
-                {f.label} <Badge bg={itemFilter === f.key ? 'light' : f.color} text={itemFilter === f.key ? f.color : 'white'} className="ms-1">{f.count}</Badge>
+                {f.label}
+                <Badge bg={itemFilter === f.key ? 'light' : f.color} text={itemFilter === f.key ? f.color : 'white'} className="ms-1">
+                  {counts[f.key.toLowerCase()] || 0}
+                </Badge>
               </Button>
             ))}
           </div>
 
-          {/* Products table */}
           <h6 className="fw-semibold mb-2" style={{ color: '#0d3b66' }}>
-            {itemFilter === 'ALL' ? 'Loan Products' : itemFilter === 'PAID' ? 'Paid Products' : 'Unpaid Products'}
-            {itemFilter === 'UNPAID' && <span className="ms-2 text-danger fw-normal small">Remaining Debt: {formatMoney(totalUnpaidDebt)}</span>}
+            {itemFilter === 'ALL' ? 'Loan Products' : itemFilter === 'PAID' ? 'Paid Products' : 'Open Products'}
+            {itemFilter === 'UNPAID' && <span className="ms-2 text-danger fw-normal small">Remaining Debt: {formatMoney(openTotal)}</span>}
           </h6>
           <Table size="sm" hover responsive bordered className="mb-3 align-middle">
             <thead>
               <tr>
                 <th>Product</th>
                 <th className="text-center">Qty</th>
-                <th className="text-end">Amount</th>
+                <th className="text-end">Unit Price</th>
+                <th className="text-end">Original Debt</th>
                 <th className="text-end">Paid</th>
-                <th className="text-end">Remaining</th>
+                <th className="text-end">Outstanding</th>
+                <th>Borrowed On</th>
                 <th className="text-center">Status</th>
                 <th className="text-end no-print">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {displayedItems.length === 0 && (
-                <tr><td colSpan={7} className="text-center text-muted py-3">No products.</td></tr>
+              {displayedDebts.length === 0 && (
+                <tr><td colSpan={9} className="text-center text-muted py-3">No products match this filter.</td></tr>
               )}
-              {displayedItems.map((r) => {
-                const item = r.item
+              {displayedDebts.map((debt) => {
+                const settled = debt.status === 'PAID' || Number(debt.outstandingBalance) <= EPS
+                const menuItems = [
+                  canEdit && { key: 'edit', icon: 'bi-pencil text-warning', label: 'Edit product', onClick: () => startEdit(debt) },
+                  canRemove && debt.status !== 'REMOVED' && { key: 'return', icon: 'bi-x-circle', label: 'Return / remove product', danger: true, onClick: () => startReturn(debt) }
+                ].filter(Boolean)
                 return (
-                  <tr key={`${r.loan._id}-${r.itemIndex}`}>
-                    <td className="small fw-medium">{item.productName}</td>
-                    <td className="text-center small">{item.quantity}</td>
-                    <td className="text-end small">{formatMoney(r.itemTotal)}</td>
-                    <td className="text-end small text-success">{formatMoney(Number(item.amountPaid) || 0)}</td>
-                    <td className="text-end small fw-semibold">{formatMoney(Number(item.outstandingBalance) || 0)}</td>
-                    <td className="text-center"><StatusBadge value={item.status} /></td>
+                  <tr key={debt.productDebtId || `${debt.loanId}-${debt.itemIndex}`}>
+                    <td className="small">
+                      <div className="fw-semibold">{debt.productName}</div>
+                      <div className="text-muted" style={{ fontSize: '0.68rem' }}>
+                        {debt.productSku ? `SKU: ${debt.productSku} · ` : ''}
+                        Loan {debt.loanNumber}
+                        {debt.saleNumber ? ` · Sale ${debt.saleNumber}` : ''}
+                      </div>
+                    </td>
+                    <td className="text-center small">{debt.quantity}</td>
+                    <td className="text-end small">{formatMoney(debt.unitPrice)}</td>
+                    <td className="text-end small">{formatMoney(debt.originalDebt)}</td>
+                    <td className="text-end small text-success">{formatMoney(debt.amountPaid)}</td>
+                    <td className={`text-end small fw-semibold ${settled ? 'text-success' : 'text-danger'}`}>{formatMoney(debt.outstandingBalance)}</td>
+                    <td className="small">{formatDate(debt.borrowedAt)}</td>
+                    <td className="text-center"><StatusBadge value={debt.status} /></td>
                     <td className="text-end no-print">
-                      <LoanItemActions
-                        loan={r.loan}
-                        item={item}
-                        itemIndex={r.itemIndex}
-                        canRepay={canRepay}
-                        canRemove={hasPermission('loans.cancel')}
-                        onPay={startItemPay}
-                        onEdit={startEdit}
-                        onRemove={startReturn}
-                        onRecorded={(msg) => { setSuccessMsg(msg); load() }}
-                      />
+                      <div className="d-inline-flex align-items-center gap-1">
+                        {canRepay && !settled && (
+                          <Button size="sm" variant="success" onClick={() => openProductPay(debt)} title="Record payment for this product">
+                            <i className="bi bi-cash-stack me-1" />Pay
+                          </Button>
+                        )}
+                        <Button size="sm" variant="light" className="border" onClick={() => openProductHistory(debt)} title="View payment history">
+                          <i className="bi bi-clock-history" />
+                        </Button>
+                        {menuItems.length > 0 && <MoreMenu header={debt.productName} items={menuItems} />}
+                      </div>
                     </td>
                   </tr>
                 )
@@ -346,59 +319,58 @@ export default function CustomerLoanDetail() {
             </tbody>
           </Table>
 
-          {/* Totals */}
           <div className="d-flex justify-content-end mb-3">
             <table className="table table-sm small mb-0" style={{ maxWidth: 360 }}>
               <tbody>
                 <tr>
                   <td className="text-muted">Total Amount Borrowed</td>
-                  <td className="text-end fw-semibold">{formatMoney(totals.totalAmount)}</td>
+                  <td className="text-end fw-semibold">{formatMoney(summary.totalOriginalDebt)}</td>
                 </tr>
                 <tr>
                   <td className="text-muted">Total Amount Paid</td>
-                  <td className="text-end fw-semibold text-success">{formatMoney(totals.amountPaid)}</td>
+                  <td className="text-end fw-semibold text-success">{formatMoney(summary.totalPaid)}</td>
                 </tr>
                 <tr className="table-warning">
                   <td><strong>Remaining Balance</strong></td>
-                  <td className="text-end fw-bold text-danger">{formatMoney(totals.outstandingBalance)}</td>
+                  <td className="text-end fw-bold text-danger">{formatMoney(summary.outstandingBalance)}</td>
                 </tr>
               </tbody>
             </table>
           </div>
 
-          {/* Payment history */}
-          <h6 className="fw-semibold mb-2" style={{ color: '#0d3b66' }}>Payment History</h6>
+          <h6 className="fw-semibold mb-2" style={{ color: '#0d3b66' }}>
+            Payment History <span className="text-muted fw-normal small">({payments.length})</span>
+          </h6>
           <Table size="sm" hover bordered responsive className="mb-3 align-middle">
-                <thead>
-                  <tr>
-                    <th>Receipt #</th>
-                    <th>Date</th>
-                    <th>Amount</th>
-                    <th>Method</th>
-                    <th>Product</th>
-                    <th>Ref</th>
-                    <th>Received By</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(data.payments || []).length === 0 && (
-                    <tr><td colSpan={7} className="text-center text-muted py-3">No payments recorded.</td></tr>
-                  )}
-                  {(data.payments || []).map((p) => (
-                    <tr key={p._id}>
-                      <td className="small fw-semibold">{p.paymentNumber}</td>
-                      <td className="small">{new Date(p.createdAt).toLocaleString()}</td>
-                      <td className="small fw-semibold text-success">{formatMoney(p.amount)}</td>
-                      <td><StatusBadge value={p.method} /></td>
-                      <td className="small">{p.loanItemName || <span className="text-muted">—</span>}</td>
-                      <td className="small">{p.reference || '-'}</td>
-                      <td className="small">{p.receivedBy?.fullName || '-'}</td>
-                    </tr>
-                  ))}
-                </tbody>
+            <thead>
+              <tr>
+                <th>Payment Ref</th>
+                <th>Payment Date</th>
+                <th className="text-end">Amount</th>
+                <th>Method</th>
+                <th>Product</th>
+                <th>Reference</th>
+                <th>Recorded By</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payments.length === 0 && (
+                <tr><td colSpan={7} className="text-center text-muted py-3">No payments recorded.</td></tr>
+              )}
+              {payments.map((p) => (
+                <tr key={p._id}>
+                  <td className="small fw-semibold">{p.paymentNumber}</td>
+                  <td className="small">{formatDateTime(p.paymentDate || p.createdAt)}</td>
+                  <td className="text-end small fw-semibold text-success">{formatMoney(p.amount)}</td>
+                  <td><StatusBadge value={p.method} /></td>
+                  <td className="small">{p.loanItemName || <span className="text-muted">Unallocated</span>}</td>
+                  <td className="small">{p.reference || '—'}</td>
+                  <td className="small">{p.receivedBy?.fullName || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
           </Table>
 
-          {/* Signatures */}
           <Row className="mt-5 pt-2 no-print">
             <Col md={6}>
               <div className="small text-muted mb-5">Customer Signature</div>
@@ -412,62 +384,53 @@ export default function CustomerLoanDetail() {
         </div>
       )}
 
-      {/* ===================== Whole-customer payment modal ===================== */}
+      {/* Whole-customer payment modal */}
       <Modal show={showPay} onHide={() => !savingPay && setShowPay(false)} centered backdrop="static">
         <Form onSubmit={(e) => { e.preventDefault(); recordPayment() }}>
           <Modal.Header closeButton={!savingPay}>
-            <Modal.Title className="fs-6 fw-bold">Record Payment — {customer.name || '-'}</Modal.Title>
+            <Modal.Title className="fs-6 fw-bold">Record Payment — {customer.name || '—'}</Modal.Title>
           </Modal.Header>
           <Modal.Body>
             {payError && <Alert variant="danger" dismissible onClose={() => setPayError('')} className="py-2 small">{payError}</Alert>}
 
-            {openLoans.length > 0 && (
-              <Alert variant="info" className="py-2 small">
-                <i className="bi bi-collection me-1" />Total loan debt: <strong>{formatMoney(openTotal)}</strong> across {openLoans.length} open loan{openLoans.length === 1 ? '' : 's'}.
-              </Alert>
-            )}
+            <Alert variant="info" className="py-2 small">
+              <i className="bi bi-collection me-1" />Total outstanding debt: <strong>{formatMoney(openTotal)}</strong> across {summary.productCount || 0} product(s).
+              Payments are applied oldest product first.
+            </Alert>
 
-            <Form.Group className="mb-2">
-              <Form.Label className="small fw-semibold">Payment Amount (RWF) *</Form.Label>
-              <Form.Control type="number" min="1" max={openTotal} value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} required autoFocus />
-            </Form.Group>
+            <Row className="g-2">
+              <Col xs={12} md={6}>
+                <Form.Group className="mb-2">
+                  <Form.Label className="small fw-semibold">Payment Amount (RWF) *</Form.Label>
+                  <Form.Control type="number" min="0.01" step="0.01" max={openTotal} value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} required autoFocus />
+                </Form.Group>
+              </Col>
+              <Col xs={12} md={6}>
+                <Form.Group className="mb-2">
+                  <Form.Label className="small fw-semibold">Payment Date</Form.Label>
+                  <Form.Control type="date" max={todayString()} value={payForm.paymentDate} onChange={(e) => setPayForm({ ...payForm, paymentDate: e.target.value })} />
+                </Form.Group>
+              </Col>
+            </Row>
 
-            {preview && (
-              <div className="mb-2">
-                <div className="small fw-semibold mb-1">How it will be applied (oldest loan first):</div>
-                <Table size="sm" bordered className="small mb-0 align-middle">
-                  <thead>
-                    <tr><th>Loan #</th><th className="text-end">Balance</th><th className="text-end">Applied</th><th className="text-end">Remaining</th></tr>
-                  </thead>
-                  <tbody>
-                    {preview.rows.map((r) => (
-                      <tr key={String(r.loan._id)}>
-                        <td><code>{r.loan.loanNumber}</code></td>
-                        <td className="text-end">{formatMoney(r.loan.outstandingBalance)}</td>
-                        <td className="text-end text-success fw-semibold">{formatMoney(r.applied)}</td>
-                        <td className="text-end">{formatMoney(r.remainingAfter)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-              </div>
-            )}
-
-            <Form.Group className="mb-2">
-              <Form.Label className="small fw-semibold">Method *</Form.Label>
-              <Form.Select value={payForm.method} onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}>
-                <option value="CASH">Cash</option>
-                <option value="MOMO">MoMo</option>
-                <option value="BANK">Bank</option>
-              </Form.Select>
-            </Form.Group>
-
-            {(payForm.method === 'MOMO' || payForm.method === 'BANK') && (
-              <Form.Group className="mb-2">
-                <Form.Label className="small">Transaction Reference (optional)</Form.Label>
-                <Form.Control value={payForm.reference} onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} placeholder={payForm.method === 'MOMO' ? 'MoMo TXN ID' : 'Bank slip no.'} />
-              </Form.Group>
-            )}
+            <Row className="g-2">
+              <Col xs={12} md={6}>
+                <Form.Group className="mb-2">
+                  <Form.Label className="small fw-semibold">Method *</Form.Label>
+                  <Form.Select value={payForm.method} onChange={(e) => setPayForm({ ...payForm, method: e.target.value })}>
+                    <option value="CASH">Cash</option>
+                    <option value="MOMO">MoMo</option>
+                    <option value="BANK">Bank</option>
+                  </Form.Select>
+                </Form.Group>
+              </Col>
+              <Col xs={12} md={6}>
+                <Form.Group className="mb-2">
+                  <Form.Label className="small">Transaction Reference</Form.Label>
+                  <Form.Control value={payForm.reference} onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} placeholder="Optional reference" />
+                </Form.Group>
+              </Col>
+            </Row>
 
             <Form.Group className="mb-2">
               <Form.Label className="small">Notes</Form.Label>
@@ -491,62 +454,33 @@ export default function CustomerLoanDetail() {
         </Form>
       </Modal>
 
-      {/* ===================== Per-item payment modal ===================== */}
-      <Modal show={Boolean(itemPayTarget)} onHide={() => !savingItemPay && setItemPayTarget(null)} centered backdrop="static">
-        <Form onSubmit={(e) => { e.preventDefault(); doItemPay() }}>
-          <Modal.Header closeButton={!savingItemPay}>
-            <Modal.Title className="fs-6 fw-bold">Pay for "{itemPayTarget?.item?.productName}"</Modal.Title>
-          </Modal.Header>
-          <Modal.Body>
-            {itemPayError && <Alert variant="danger" dismissible onClose={() => setItemPayError('')} className="py-2 small">{itemPayError}</Alert>}
-            {itemPayTarget && (
-              <Alert variant="info" className="py-2 small mb-2">
-                Remaining balance: <strong>{formatMoney(Number(itemPayTarget.item.outstandingBalance) || 0)}</strong>
-              </Alert>
-            )}
-            <Form.Group className="mb-2">
-              <Form.Label className="small fw-semibold">Payment Amount (RWF) *</Form.Label>
-              <Form.Control type="number" min="1" max={Number(itemPayTarget?.item?.outstandingBalance) || 0} value={itemPayForm.amount} onChange={(e) => setItemPayForm({ ...itemPayForm, amount: e.target.value })} required autoFocus />
-            </Form.Group>
-            <Form.Group className="mb-2">
-              <Form.Label className="small fw-semibold">Method *</Form.Label>
-              <Form.Select value={itemPayForm.method} onChange={(e) => setItemPayForm({ ...itemPayForm, method: e.target.value })}>
-                <option value="CASH">Cash</option>
-                <option value="MOMO">MoMo</option>
-                <option value="BANK">Bank</option>
-              </Form.Select>
-            </Form.Group>
-            {(itemPayForm.method === 'MOMO' || itemPayForm.method === 'BANK') && (
-              <Form.Group className="mb-2">
-                <Form.Label className="small fw-semibold">Transaction Reference</Form.Label>
-                <Form.Control value={itemPayForm.reference} onChange={(e) => setItemPayForm({ ...itemPayForm, reference: e.target.value })} placeholder={itemPayForm.method === 'MOMO' ? 'MoMo TXN ID' : 'Bank slip no.'} />
-              </Form.Group>
-            )}
-            <Form.Group>
-              <Form.Label className="small">Notes</Form.Label>
-              <Form.Control as="textarea" rows={2} value={itemPayForm.notes} onChange={(e) => setItemPayForm({ ...itemPayForm, notes: e.target.value })} />
-            </Form.Group>
-          </Modal.Body>
-          <Modal.Footer>
-            <Button variant="light" type="button" disabled={savingItemPay} onClick={() => setItemPayTarget(null)}>Cancel</Button>
-            <Button type="submit" variant="success" disabled={savingItemPay || !itemPayForm.amount}>
-              {savingItemPay ? <><span className="spinner-border spinner-border-sm me-1" />Saving...</> : 'Record Payment'}
-            </Button>
-          </Modal.Footer>
-        </Form>
-      </Modal>
+      {/* Per-product payment modal */}
+      <ProductPaymentModal
+        show={Boolean(payTarget)}
+        target={payTarget}
+        onClose={() => setPayTarget(null)}
+        onSaved={(message) => { setSuccessMsg(message); load() }}
+      />
 
-      {/* ===================== Per-item edit modal ===================== */}
+      {/* Per-product history modal */}
+      <ProductHistoryModal
+        show={Boolean(historyTarget)}
+        target={historyTarget}
+        onClose={() => setHistoryTarget(null)}
+        onPay={canRepay ? (product) => { setHistoryTarget(null); setPayTarget(product) } : undefined}
+      />
+
+      {/* Per-product edit modal */}
       <Modal show={Boolean(editTarget)} onHide={() => !savingEdit && setEditTarget(null)} centered backdrop="static">
         <Form onSubmit={(e) => { e.preventDefault(); doEdit() }}>
           <Modal.Header closeButton={!savingEdit}>
-            <Modal.Title className="fs-6 fw-bold">Edit "{editTarget?.item?.productName}"</Modal.Title>
+            <Modal.Title className="fs-6 fw-bold">Edit "{editTarget?.productName}"</Modal.Title>
           </Modal.Header>
           <Modal.Body>
             {editError && <Alert variant="danger" dismissible onClose={() => setEditError('')} className="py-2 small">{editError}</Alert>}
             {editTarget && (
               <Alert variant="info" className="py-2 small mb-2">
-                Currently paid: <strong>{formatMoney(Number(editTarget.item.amountPaid) || 0)}</strong> — paid amount is preserved.
+                Currently paid: <strong>{formatMoney(Number(editTarget.amountPaid) || 0)}</strong> — paid amount is preserved.
               </Alert>
             )}
             <Form.Group className="mb-2">
@@ -555,7 +489,7 @@ export default function CustomerLoanDetail() {
             </Form.Group>
             <Form.Group className="mb-2">
               <Form.Label className="small fw-semibold">Unit Price (RWF) *</Form.Label>
-              <Form.Control type="number" min="0" value={editForm.unitPrice} onChange={(e) => setEditForm({ ...editForm, unitPrice: e.target.value })} required />
+              <Form.Control type="number" min="0" step="0.01" value={editForm.unitPrice} onChange={(e) => setEditForm({ ...editForm, unitPrice: e.target.value })} required />
             </Form.Group>
             <div className="small text-muted">
               New total: <strong>{formatMoney(Number(editForm.quantity || 0) * Number(editForm.unitPrice || 0))}</strong>
@@ -570,11 +504,10 @@ export default function CustomerLoanDetail() {
         </Form>
       </Modal>
 
-      {/* ===================== Per-item return confirmation ===================== */}
       <ConfirmDialog
         show={Boolean(returnTarget)}
-        title={`Return "${returnTarget?.item?.productName || ''}"`}
-        message={`Remove this product from the loan? Outstanding debt of ${formatMoney(Number(returnTarget?.item?.outstandingBalance) || 0)} will be written off.`}
+        title={`Return "${returnTarget?.productName || ''}"`}
+        message={`Remove this product from the loan? Outstanding debt of ${formatMoney(Number(returnTarget?.outstandingBalance) || 0)} will be written off.`}
         confirmLabel="Confirm Return"
         loading={savingReturn}
         onClose={() => setReturnTarget(null)}

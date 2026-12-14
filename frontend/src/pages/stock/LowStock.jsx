@@ -1,13 +1,24 @@
 import { useEffect, useState } from 'react'
-import { Card, Row, Col, Badge, Button } from 'react-bootstrap'
+import { Card, Row, Col, Badge, Form, InputGroup } from 'react-bootstrap'
 import { Link } from 'react-router-dom'
 import api from '../../api/client'
 import Loading from '../../components/common/Loading'
+import useDebouncedValue from '../../hooks/useDebouncedValue'
+
+const matchesQuery = (product, term) => {
+  if (!term) return true
+  const q = term.toLowerCase()
+  return [product.name, product.sku, product.category?.name].some((value) =>
+    String(value || '').toLowerCase().includes(q)
+  )
+}
 
 export default function LowStock() {
   const [low, setLow] = useState([])
   const [out, setOut] = useState([])
   const [loading, setLoading] = useState(true)
+  const [search, setSearch] = useState('')
+  const debouncedSearch = useDebouncedValue(search, 250)
 
   useEffect(() => {
     Promise.all([api.get('/stock/low'), api.get('/stock/out-of-stock')])
@@ -19,6 +30,9 @@ export default function LowStock() {
   }, [])
 
   if (loading) return <Loading full />
+
+  const filteredLow = low.filter((p) => matchesQuery(p, debouncedSearch))
+  const filteredOut = out.filter((p) => matchesQuery(p, debouncedSearch))
 
   const Table = ({ items, emptyText }) => (
     <div className="table-responsive">
@@ -45,18 +59,46 @@ export default function LowStock() {
 
   return (
     <div>
-      <h4 className="fw-bold mb-3" style={{ color: '#0d3b66' }}>
-        <i className="bi bi-exclamation-triangle me-2" />Stock Alerts
-      </h4>
+      <div className="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+        <h4 className="fw-bold mb-0" style={{ color: '#0d3b66' }}>
+          <i className="bi bi-exclamation-triangle me-2" />Stock Alerts
+        </h4>
+        <InputGroup size="sm" style={{ maxWidth: 340 }}>
+          <InputGroup.Text><i className="bi bi-search" /></InputGroup.Text>
+          <Form.Control
+            type="search"
+            placeholder="Filter by name, SKU or category..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="Filter stock alerts"
+          />
+          {search && (
+            <button
+              type="button"
+              className="async-search-clear-input"
+              onClick={() => setSearch('')}
+              title="Clear filter"
+              aria-label="Clear filter"
+            >
+              <i className="bi bi-x-lg" />
+            </button>
+          )}
+        </InputGroup>
+      </div>
+      {debouncedSearch && (
+        <div className="small text-muted mb-2">
+          Showing {filteredLow.length + filteredOut.length} match(es) for “{debouncedSearch}”.
+        </div>
+      )}
       <Row className="g-3">
         <Col lg={6}>
           <Card className="h-100 border-top border-3" style={{ borderTopColor: '#f9a825' }}>
             <Card.Header className="bg-white d-flex justify-content-between align-items-center">
               <span className="fw-semibold"><i className="bi bi-exclamation-triangle text-warning me-2" />Low Stock</span>
-              <Badge bg="" className="badge-soft-warning">{low.length}</Badge>
+              <Badge bg="" className="badge-soft-warning">{filteredLow.length}</Badge>
             </Card.Header>
             <Card.Body className="p-0 pt-2">
-              <Table items={low} emptyText="No low-stock products. Well done!" />
+              <Table items={filteredLow} emptyText={debouncedSearch ? 'No low-stock products match your filter.' : 'No low-stock products. Well done!'} />
             </Card.Body>
           </Card>
         </Col>
@@ -64,10 +106,10 @@ export default function LowStock() {
           <Card className="h-100 border-top border-3" style={{ borderTopColor: '#c0392b' }}>
             <Card.Header className="bg-white d-flex justify-content-between align-items-center">
               <span className="fw-semibold"><i className="bi bi-x-octagon text-danger me-2" />Out of Stock</span>
-              <Badge bg="" className="badge-soft-danger">{out.length}</Badge>
+              <Badge bg="" className="badge-soft-danger">{filteredOut.length}</Badge>
             </Card.Header>
             <Card.Body className="p-0 pt-2">
-              <Table items={out} emptyText="Nothing is out of stock." />
+              <Table items={filteredOut} emptyText={debouncedSearch ? 'No out-of-stock products match your filter.' : 'Nothing is out of stock.'} />
             </Card.Body>
           </Card>
         </Col>

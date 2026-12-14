@@ -4,6 +4,7 @@ import api, { getError } from '../../api/client'
 import DataTable from '../../components/common/DataTable'
 import StatCard from '../../components/common/StatCard'
 import StatusBadge from '../../components/common/StatusBadge'
+import SupplierSearchSelect from '../../components/common/SupplierSearchSelect'
 import { formatMoney } from '../../context/LanguageContext'
 import { useAuth } from '../../context/AuthContext'
 
@@ -11,13 +12,13 @@ export default function SupplierDebts() {
   const { hasPermission } = useAuth()
   const [stats, setStats] = useState(null)
   const [debts, setDebts] = useState([])
-  const [suppliers, setSuppliers] = useState([])
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
   const [pages, setPages] = useState(1)
   const [total, setTotal] = useState(0)
   const [search, setSearch] = useState('')
   const [supplier, setSupplier] = useState('')
+  const [supplierFilterData, setSupplierFilterData] = useState(null)
 
   const [paying, setPaying] = useState(null)
   const [payForm, setPayForm] = useState({ amount: '', paymentMethod: 'CASH', reference: '', notes: '' })
@@ -52,15 +53,6 @@ export default function SupplierDebts() {
 
   useEffect(() => { load() }, [load])
   useEffect(() => { loadSummary() }, [loadSummary])
-
-  const loadSuppliers = useCallback(async () => {
-    try {
-      const { data } = await api.get('/suppliers', { params: { page: 1, limit: 100 } })
-      setSuppliers(data.data.suppliers)
-    } catch { /* ignore */ }
-  }, [])
-
-  useEffect(() => { loadSuppliers() }, [loadSuppliers])
 
   const openPay = (d) => {
     setPaying(d)
@@ -131,10 +123,15 @@ export default function SupplierDebts() {
       <Card body>
         <div className="d-flex flex-wrap gap-2 mb-3">
           <Form.Control size="sm" placeholder="Search purchase # or supplier..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} style={{ maxWidth: 280 }} />
-          <Form.Select size="sm" value={supplier} onChange={(e) => { setSupplier(e.target.value); setPage(1) }} style={{ maxWidth: 220 }}>
-            <option value="">All Suppliers</option>
-            {suppliers.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
-          </Form.Select>
+          <div style={{ maxWidth: 260, minWidth: 190 }}>
+            <SupplierSearchSelect
+              value={supplierFilterData}
+              onSelect={(s) => { setSupplierFilterData(s); setSupplier(s?._id || ''); setPage(1) }}
+              onClear={() => { setSupplierFilterData(null); setSupplier(''); setPage(1) }}
+              placeholder="Filter by supplier..."
+              size="sm"
+            />
+          </div>
         </div>
 
         <DataTable

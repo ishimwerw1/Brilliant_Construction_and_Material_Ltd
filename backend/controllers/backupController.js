@@ -4,100 +4,72 @@ const mongoose = require('mongoose');
 const ApiError = require('../utils/ApiError');
 const { logAction, ACTIONS } = require('../services/auditService');
 const { wrapAsync } = require('../middleware/errorHandler');
+const backupService = require('../services/backupService');
 
-const BACKUP_DIR = path.join(__dirname, '..', 'backups');
-const FILE_RE = /^bcml-backup-\d{4}-\d{2}-\d{2}-\d{6}\.json$/;
-
-const ensureDir = () => fs.mkdirSync(BACKUP_DIR, { recursive: true });
+const ensureDir = backupService.ensureDir;
 
 const safeName = (name) => {
-  if (!FILE_RE.test(name)) throw new ApiError(400, 'Invalid backup file name.');
-  const full = path.join(BACKUP_DIR, name);
-  if (!full.startsWith(BACKUP_DIR) || !fs.existsSync(full)) throw new ApiError(404, 'Backup file not found.');
-  return full;
+  try {
+    return backupService.safeBackupPath(name);
+  } catch (err) {
+    throw new ApiError(err.message.includes('not found') ? 404 : 400, err.message);
+  }
 };
-
-// Collections that are always part of a backup, in restore-safe order
-const COLLECTION_ORDER = [
-  'Setting', 'Role', 'User', 'Counter', 'Category', 'Supplier', 'Customer',
-  'Product', 'StockTransaction', 'Order', 'Sale', 'Payment', 'Loan',
-  'Notification', 'AuditLog'
-];
 
 exports.create = wrapAsync(async (req, res) => {
   ensureDir();
-  const now = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  const fileName = `bcml-backup-${stamp}.json`;
-
-  const modelNames = mongoose.modelNames();
-  const ordered = [
-    ...COLLECTION_ORDER.filter((m) => modelNames.includes(m)),
-    ...modelNames.filter((m) => !COLLECTION_ORDER.includes(m))
-  ];
-
-  const data = {};
-  const counts = {};
-  for (const name of ordered) {
-    // Include private fields (e.g. hashed passwords) so credentials survive a restore
-    const query = mongoose.model(name).find({});
-    if (name === 'User') query.select('+password');
-    const docs = await query.lean();
-    data[name] = docs;
-    counts[name] = docs.length;
-  }
-
-  const payload = {
-    meta: {
-      app: 'Brilliant Construction & Materials Ltd — Stock Management',
-      createdAt: now.toISOString(),
-      createdBy: req.user ? `${req.user.fullName} (@${req.user.username})` : 'System',
-      counts
-    },
-    data
-  };
-
-  fs.writeFileSync(path.join(BACKUP_DIR, fileName), JSON.stringify(payload));
-  const sizeKb = Math.round(fs.statSync(path.join(BACKUP_DIR, fileName)).size / 1024);
+  const result = await backupService.createBackup({
+    createdBy: req.user ? `${req.user.fullName} (@${req.user.username})` : 'System',
+    reason: 'manual'
+  });
+  backupService.pruneBackups();
 
   await logAction({
-    user: req.user, action: ACTIONS.BACKUP_CREATE, entity: 'Backup', entityId: fileName,
-    description: `Created database backup "${fileName}" (${sizeKb} KB, ${Object.values(counts).reduce((a, b) => a + b, 0)} documents).`
+    user: req.user,
+    action: ACTIONS.BACKUP_CREATE,
+    entity: 'Backup',
+    entityId: result.fileName,
+    description: `Created database backup "${result.fileName}" (${result.sizeKb} KB, ${Object.values(result.counts).reduce((a, b) => a + b, 0)} documents).`
   });
-  res.status(201).json({ success: true, message: 'Backup created', data: { fileName, sizeKb, counts } });
+  res.status(201).json({
+    success: true,
+    message: 'Backup created',
+    data: { fileName: result.fileName, sizeKb: result.sizeKb, counts: result.counts }
+  });
 });
 
-exports.list = wrapAsync(async (req, res) => {
+exports.list = wrapAsync(async (_req, res) => {
   ensureDir();
-  const files = fs.readdirSync(BACKUP_DIR)
-    .filter((f) => FILE_RE.test(f))
-    .map((f) => {
-      const st = fs.statSync(path.join(BACKUP_DIR, f));
-      return { fileName: f, sizeKb: Math.round(st.size / 1024), createdAt: st.mtime };
-    })
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  res.json({ success: true, data: { backups: files } });
+  res.json({ success: true, data: { backups: backupService.listBackups() } });
 });
 
 exports.download = wrapAsync(async (req, res) => {
   const full = safeName(req.params.fileName);
   await logAction({
-    user: req.user, action: ACTIONS.BACKUP_DOWNLOAD, entity: 'Backup', entityId: req.params.fileName,
+    user: req.user,
+    action: ACTIONS.BACKUP_DOWNLOAD,
+    entity: 'Backup',
+    entityId: req.params.fileName,
     description: `Downloaded backup "${req.params.fileName}".`
   });
   res.download(full);
 });
 
 exports.remove = wrapAsync(async (req, res) => {
-  safeName(req.params.fileName);
-  fs.unlinkSync(path.join(BACKUP_DIR, req.params.fileName));
+  const full = safeName(req.params.fileName);
+  fs.unlinkSync(full);
   await logAction({
-    user: req.user, action: ACTIONS.BACKUP_DELETE, entity: 'Backup', entityId: req.params.fileName,
+    user: req.user,
+    action: ACTIONS.BACKUP_DELETE,
+    entity: 'Backup',
+    entityId: req.params.fileName,
     description: `Deleted backup "${req.params.fileName}".`
   });
   res.json({ success: true, message: 'Backup deleted' });
 });
+
+const txUnsupported = (err) =>
+  /Transaction numbers are only allowed on a replica set|replica set member or mongos/i.test(err?.message || '');
 
 exports.restore = wrapAsync(async (req, res) => {
   let raw;
@@ -134,20 +106,36 @@ exports.restore = wrapAsync(async (req, res) => {
     throw new ApiError(400, 'Refusing to restore: backup has no complete user accounts (this would lock everyone out). Use a newer backup.');
   }
 
+  // Always preserve the current state before replacing anything.
+  let safetyBackup = null;
+  try {
+    safetyBackup = await backupService.createBackup({
+      createdBy: req.user ? `${req.user.fullName} (@${req.user.username})` : 'System',
+      reason: 'pre-restore'
+    });
+    backupService.pruneBackups();
+  } catch (err) {
+    console.error('[backup] Could not create pre-restore safety backup:', err.message);
+    throw new ApiError(500, `Restore cancelled because a safety backup could not be created: ${err.message}`);
+  }
+
   const results = [];
   const failures = [];
 
   const applyRestore = async (session) => {
+    results.length = 0;
+    failures.length = 0;
     for (const [name, docs] of entries) {
       // The audit trail is append-only: it is never overwritten by a restore,
       // so accountability survives any data recovery.
       if (name === 'AuditLog') continue;
       const Model = mongoose.model(name);
-      await Model.deleteMany({}, { session });
+      const options = session ? { session } : {};
+      await Model.deleteMany({}, options);
       let inserted = 0;
       if (docs.length) {
         try {
-          const written = await Model.insertMany(docs, { ordered: false, session });
+          const written = await Model.insertMany(docs, { ordered: false, ...options });
           inserted = Array.isArray(written) ? written.length : docs.length;
         } catch (err) {
           inserted = err.insertedDocs?.length || 0;
@@ -161,11 +149,24 @@ exports.restore = wrapAsync(async (req, res) => {
     }
   };
 
-  // Run inside a transaction: either every collection is replaced or nothing changes.
+  let transactional = true;
+  const session = await mongoose.startSession();
   try {
-    await mongoose.connection.transaction(applyRestore);
+    await session.withTransaction(() => applyRestore(session));
   } catch (err) {
-    throw new ApiError(500, `Restore failed and was rolled back: ${err.message?.slice(0, 150)}`);
+    if (!txUnsupported(err)) {
+      throw new ApiError(500, `Restore failed and was rolled back: ${err.message?.slice(0, 150)}`);
+    }
+    transactional = false;
+    console.warn('[backup] Database does not support transactions; falling back to a safety-backed restore.');
+    await session.endSession();
+    try {
+      await applyRestore(null);
+    } catch (fallbackErr) {
+      throw new ApiError(500, `Restore failed after ${safetyBackup.fileName} was created: ${fallbackErr.message?.slice(0, 150)}`);
+    }
+  } finally {
+    if (transactional) await session.endSession();
   }
 
   if (failures.length && results.find((r) => r.collection === 'User')?.restored === 0) {
@@ -173,14 +174,23 @@ exports.restore = wrapAsync(async (req, res) => {
   }
 
   await logAction({
-    user: req.user, action: ACTIONS.BACKUP_RESTORE, entity: 'Backup', entityId: source,
-    description: `RESTORED database from backup "${source}" (${payload.meta.createdAt || 'unknown date'}). Data collections were replaced; audit trail preserved.${failures.length ? ` WARNING: ${failures.length} partial failure(s).` : ''}`
+    user: req.user,
+    action: ACTIONS.BACKUP_RESTORE,
+    entity: 'Backup',
+    entityId: source,
+    description: `RESTORED database from backup "${source}" (${payload.meta.createdAt || 'unknown date'}). Data collections were replaced; audit trail preserved. Safety backup: ${safetyBackup.fileName}.${failures.length ? ` WARNING: ${failures.length} partial failure(s).` : ''}`
   });
   res.json({
     success: true,
     message: failures.length
       ? `Database restored with ${failures.length} warning(s): ${failures.map((f) => `${f.collection}: ${f.error}`).join('; ').slice(0, 300)}`
       : 'Database restored successfully.',
-    data: { source, results, failures }
+    data: {
+      source,
+      results,
+      failures,
+      transactional,
+      safetyBackup: safetyBackup.fileName
+    }
   });
 });

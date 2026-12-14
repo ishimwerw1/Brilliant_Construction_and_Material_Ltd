@@ -1,0 +1,21 @@
+{
+  "name": "inventory-management-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Inventory Management System — online, multi-user inventory, sales and stock management",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "build": "npm --prefix frontend run build",
+    "start": "node backend/server.js",
+    "dev:backend": "node backend/server.js",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "seed": "node backend/seed.js",
+    "migrate:atlas": "node backend/scripts/migrate-from-atlas.js",
+    "migrate:local-to-atlas": "node backend/scripts/migrate-local-to-atlas.js",
+    "test:e2e": "node backend/e2e-test.js",
+    "test:e2e:users": "node backend/e2e-users-backups.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

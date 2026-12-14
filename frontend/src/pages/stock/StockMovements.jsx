@@ -4,6 +4,7 @@ import api, { getError } from '../../api/client'
 import DataTable from '../../components/common/DataTable'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
 import { useAuth } from '../../context/AuthContext'
+import useDebouncedValue from '../../hooks/useDebouncedValue'
 
 const TYPES = ['ALL', 'OPENING_STOCK', 'STOCK_IN', 'SALE', 'SALE_CANCEL', 'RETURN', 'DAMAGED', 'LOST', 'ADJUSTMENT', 'STOCK_IN_REVERSE', 'ADJUSTMENT_REVERSE']
 
@@ -29,11 +30,13 @@ export default function StockMovements() {
   const [deletingMove, setDeletingMove] = useState(null)
   const [deleteLoading, setDeleteLoading] = useState(false)
 
+  const debouncedSearch = useDebouncedValue(search, 300)
+
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const params = { page, limit: 25 }
-      if (search) params.search = search
+      if (debouncedSearch) params.search = debouncedSearch
       if (type !== 'ALL') params.type = type
       if (from) params.from = from
       if (to) params.to = to
@@ -44,7 +47,7 @@ export default function StockMovements() {
     } finally {
       setLoading(false)
     }
-  }, [page, search, type, from, to])
+  }, [page, debouncedSearch, type, from, to])
 
   useEffect(() => { load() }, [load])
 

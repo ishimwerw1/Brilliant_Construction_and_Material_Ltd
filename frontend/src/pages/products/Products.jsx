@@ -7,6 +7,7 @@ import StatusBadge from '../../components/common/StatusBadge'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
 import ProductForm from './ProductForm'
 import { useAuth } from '../../context/AuthContext'
+import { useDataSync } from '../../context/DataSyncContext'
 
 export default function Products() {
   const [products, setProducts] = useState([])
@@ -57,6 +58,7 @@ export default function Products() {
   }, [])
 
   useEffect(() => { load() }, [load])
+  useDataSync(load, [load])
   useEffect(() => { loadCount() }, [loadCount])
   useEffect(() => {
     api.get('/categories').then((r) => setCategories(r.data.data.categories)).catch(() => {})

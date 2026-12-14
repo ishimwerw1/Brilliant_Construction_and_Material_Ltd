@@ -1,6 +1,6 @@
 /* E2E test: user management, permission enforcement, backups, audit */
-const BASE = 'http://localhost:5000/api';
-const adminToken = process.env.BCML_TOKEN;
+const BASE = process.env.IMS_API_BASE || 'http://127.0.0.1:5000/api';
+const adminToken = process.env.IMS_TOKEN || process.env.BCML_TOKEN;
 
 let passed = 0;
 const ok = (msg) => { passed++; console.log('  OK', msg); };
@@ -24,11 +24,11 @@ const req = async (method, path, body, token = adminToken, raw = false) => {
   console.log('Roles:', roles.map((r) => `${r.name}(${r.permissions.length === 42 || r.name === 'Super Admin' ? 'ALL' : r.permissions.length})`).join(', '));
 
   const stamp = Date.now().toString().slice(-5);
-  const mkUser = { fullName: `Manager Two ${stamp}`, username: `manager2${stamp}`, email: `m2${stamp}@brilliant.rw`, phone: `0788000${stamp}`, password: 'Pass@123', role: roleByName['Manager']._id };
+  const mkUser = { fullName: `Manager Two ${stamp}`, username: `manager2${stamp}`, email: `m2${stamp}@inventory.local`, phone: `0788000${stamp}`, password: 'Pass@123', role: roleByName['Manager']._id };
   const manager = await req('POST', '/users', mkUser);
   ok(`Created manager "${manager.user.fullName}" with role Manager`);
 
-  const skUser = { fullName: `Store Keeper ${stamp}`, username: `store${stamp}`, email: `sk${stamp}@brilliant.rw`, phone: `0788111${stamp}`, password: 'Pass@123', role: roleByName['Storekeeper']._id };
+  const skUser = { fullName: `Store Keeper ${stamp}`, username: `store${stamp}`, email: `sk${stamp}@inventory.local`, phone: `0788111${stamp}`, password: 'Pass@123', role: roleByName['Storekeeper']._id };
   const storekeeper = await req('POST', '/users', skUser);
   ok(`Created storekeeper "${storekeeper.user.fullName}"`);
 

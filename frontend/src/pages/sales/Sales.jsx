@@ -7,6 +7,8 @@ import StatusBadge from '../../components/common/StatusBadge'
 import ConfirmDialog from '../../components/common/ConfirmDialog'
 import { downloadCsv } from '../../utils/export'
 import { useAuth } from '../../context/AuthContext'
+import useDebouncedValue from '../../hooks/useDebouncedValue'
+import { useDataSync } from '../../context/DataSyncContext'
 
 export default function Sales() {
   const [sales, setSales] = useState([])
@@ -21,6 +23,8 @@ export default function Sales() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const { hasPermission } = useAuth()
+
+  const debouncedSearch = useDebouncedValue(search, 300)
 
   const [toast, setToast] = useState(null)
   const [deletingSale, setDeletingSale] = useState(null)
@@ -44,7 +48,7 @@ export default function Sales() {
     setLoading(true)
     try {
       const params = { page, limit: 20 }
-      if (search) params.search = search
+      if (debouncedSearch) params.search = debouncedSearch
       if (paymentMethod !== 'ALL') params.paymentMethod = paymentMethod
       if (paymentStatus !== 'ALL') params.paymentStatus = paymentStatus
       if (saleType !== 'ALL') params.saleType = saleType
@@ -59,9 +63,12 @@ export default function Sales() {
     } finally {
       setLoading(false)
     }
-  }, [page, search, paymentMethod, paymentStatus, saleType, from, to])
+  }, [page, debouncedSearch, paymentMethod, paymentStatus, saleType, from, to])
 
   useEffect(() => { load() }, [load])
+
+  // Automatically reload this list when another user changes business data.
+  useDataSync(load, [load])
 
   const exportCsv = () => {
     downloadCsv('sales', sales, [

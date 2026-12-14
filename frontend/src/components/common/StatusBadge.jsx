@@ -7,6 +7,7 @@ const MAP = {
   ACTIVE: { cls: 'badge-soft-info', key: 'active' },
   INACTIVE: { cls: 'badge-soft-secondary', key: 'inactive' },
   PENDING: { cls: 'badge-soft-warning', key: 'pendingOrders' },
+  PROCESSING: { cls: 'badge-soft-info', key: 'processing' },
   CONFIRMED: { cls: 'badge-soft-info', key: 'confirmed' },
   COMPLETED: { cls: 'badge-soft-success', key: 'paid' },
   CANCELLED: { cls: 'badge-soft-danger', key: 'cancel' },

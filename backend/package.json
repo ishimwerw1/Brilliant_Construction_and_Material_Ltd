@@ -1,15 +1,25 @@
 {
-  "name": "backend",
+  "name": "inventory-management-system-backend",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "MongoDB Atlas-backed online backend for Inventory Management System",
+  "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node server.js",
+    "dev": "node server.js",
+    "seed": "node seed.js",
+    "migrate:atlas": "node scripts/migrate-from-atlas.js",
+    "migrate:local-to-atlas": "node scripts/migrate-local-to-atlas.js",
+    "migrate:loans": "node scripts/migrate-loan-items.js",
+    "test:e2e": "node e2e-test.js",
+    "test:e2e:users": "node e2e-users-backups.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
@@ -17,6 +27,7 @@
     "express": "^5.2.1",
     "express-rate-limit": "^8.6.2",
     "jsonwebtoken": "^9.0.3",
+    "mongodb": "^7.5.0",
     "mongoose": "^9.9.3",
     "multer": "^2.2.0"
   }
